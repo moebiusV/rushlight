@@ -1,6 +1,6 @@
 ---
 title: rushlight
-description: A lightweight encrypted TCP tunnel: good enough for simple jobs that need some security
+description: "A lightweight encrypted TCP tunnel: good enough for simple jobs that need some security"
 ---
 
 <div align="center">
