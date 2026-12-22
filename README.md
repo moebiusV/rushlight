@@ -4,8 +4,8 @@
 
 *a small light for old boxes*
 
-**An encrypted, authenticated TCP tunnel for machines that cannot build a modern TLS stack.**<br>
-A C99 compiler, `make` and `sh`. No library but libc. A rushlight was the candle of a house that could not afford a better one.
+**A lightweight encrypted, authenticated TCP tunnel: good enough for simple jobs that need some security.**<br>
+It is for machines that cannot build a modern TLS stack. A C99 compiler, `make` and `sh`. No library but libc. A rushlight was the candle of a house that could not afford a better one.
 
 [![License: ISC](https://img.shields.io/badge/license-ISC-blue.svg)](COPYING)
 [![CI](https://github.com/moebiusV/rushlight/actions/workflows/ci.yml/badge.svg)](https://github.com/moebiusV/rushlight/actions/workflows/ci.yml)
@@ -16,8 +16,9 @@ A C99 compiler, `make` and `sh`. No library but libc. A rushlight was the candle
 
 </div>
 
-> **The cryptography is implemented here and has not been independently audited.**  Where you can have TLS or ssh,
-> use them.
+> **Lightweight, not heavyweight.**  It keeps casual eyes and strangers out of a simple service.  The cryptography
+> is implemented here and has not been independently audited: where much is at stake, or where you can have TLS or
+> ssh, use those.
 
 ## Do you need it?
 

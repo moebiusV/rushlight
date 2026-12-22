@@ -6,7 +6,7 @@ set -e
 top=$(cd "$(dirname "$0")/.." && pwd)
 repo=https://github.com/moebiusV/rushlight/blob/main
 {
-    printf -- '---\ntitle: rushlight\ndescription: An encrypted TCP tunnel for machines that cannot build a modern TLS stack\n---\n\n'
+    printf -- '---\ntitle: rushlight\ndescription: A lightweight encrypted TCP tunnel: good enough for simple jobs that need some security\n---\n\n'
     sed -e 's|docs/img/|img/|g' \
         -e "s#](\(COPYING\|INSTALL\|HACKING\|NEWS\))#]($repo/\1)#g" \
         -e "s#](\(man\|src\)/\([^)]*\))#]($repo/\1/\2)#g" \
