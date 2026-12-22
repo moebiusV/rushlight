@@ -1,0 +1,27 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  glibc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./configure && make && make check && make distcheck
+  sanitizers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./configure CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all" LDFLAGS="-fsanitize=address,undefined" && make && make check
+      - run: sudo apt-get update && sudo apt-get install -y clang && make fuzz FUZZTIME=60
+  musl:
+    runs-on: ubuntu-latest
+    container: alpine:latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: apk add --no-cache build-base && ./configure CFLAGS="-O2 -fPIE" LDFLAGS="-static-pie" && make && make check
+  openbsd:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vmactions/openbsd-vm@v1
+        with:
+          run: ./configure && make && make check

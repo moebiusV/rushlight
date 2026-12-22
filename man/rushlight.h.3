@@ -1,0 +1,62 @@
+.TH RUSHLIGHT.H 3 "December 2026" "rushlight 0.1.0" "Library Functions"
+.SH NAME
+rushlight.h \- the rushlight protocol in one header
+.SH SYNOPSIS
+.nf
+#include <rushlight.h>
+
+void rush_client_hello(RushClient *c, const uint8_t id[8], const uint8_t seed[32],
+                       uint64_t unix_s, const uint8_t random[32], uint8_t hello[RUSH_HELLO]);
+int  rush_client_finish(RushClient *c, const uint8_t reply[RUSH_REPLY],
+                        RushSession *s, long long *clock_off_s);
+int  rush_hello_id(const uint8_t hello[RUSH_HELLO], uint8_t id[8]);
+int  rush_server(const uint8_t hello[RUSH_HELLO], const uint8_t seed[32], uint64_t unix_s,
+                 const uint8_t random[32], uint8_t reply[RUSH_REPLY], RushSession *s);
+void rush_seal(RushDir *d, uint8_t *rec, size_t n);
+long rush_record_len(const uint8_t len[RUSH_LEN]);
+int  rush_open(RushDir *d, uint8_t *rec, size_t n);
+.fi
+.SH DESCRIPTION
+All functions are
+.BR "static inline" :
+there is nothing to link.  They do no input or output and read no clock and no random source; the caller gives the
+Unix time and 32 bytes from the system's random source, fresh for each connection.
+.PP
+The client makes a hello, sends it, reads
+.B RUSH_REPLY
+bytes and finishes.  The server reads
+.B RUSH_HELLO
+bytes, gets the key id, looks up its seed (for an unknown id, random bytes), and calls
+.BR rush_server .
+The session holds a
+.B send
+and a
+.B recv
+direction.
+.PP
+.B rush_seal
+takes a buffer with
+.B RUSH_LEN
+bytes of room, then
+.I n
+bytes of plaintext, then
+.B RUSH_TAG
+bytes of room, and makes it a record in place.
+.B rush_record_len
+gives the plaintext length from a record's first bytes; the caller reads the rest and calls
+.BR rush_open ,
+which leaves the plaintext at
+.IR rec " + " RUSH_LEN .
+.PP
+The server must treat the client as unproven until the client's first record has opened.
+.SH "RETURN VALUE"
+.BR rush_client_finish :
+0 ready, \-1 not the server that holds the seed, 1 the clocks are too far apart.
+.BR rush_server :
+0 send the reply, 1 send it and close (the client's clock), \-1 close.
+.BR rush_record_len :
+the length, or \-1.
+.BR rush_open " and " rush_hello_id :
+0, or \-1.
+.SH "SEE ALSO"
+.BR rushlight\-protocol (7)

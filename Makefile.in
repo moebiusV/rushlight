@@ -1,0 +1,95 @@
+# Makefile -- made from Makefile.in by configure.  It is for any make: no pattern rules, nothing of GNU's.
+VERSION = @VERSION@
+CC = @CC@
+CFLAGS = @CFLAGS@
+LDFLAGS = @LDFLAGS@
+LIBS = @LIBS@
+prefix = @prefix@
+bindir = @bindir@
+includedir = @includedir@
+mandir = @mandir@
+DESTDIR =
+FUZZTIME = 60
+
+OBJS = main.o keys.o pump.o keys_conf.o hbnf_conf.o random_@RANDOM@.o
+HDRS = src/rushlight.h src/keys.h src/keys_conf.h src/hbnf_conf.h src/pump.h src/random.h src/version.h
+TESTPROGS = test_vectors helper @OSSLTEST@
+
+all: rushlight
+
+rushlight: $(OBJS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o rushlight $(OBJS) $(LIBS)
+
+main.o: src/main.c $(HDRS)
+	$(CC) $(CFLAGS) -c -o main.o src/main.c
+keys.o: src/keys.c $(HDRS)
+	$(CC) $(CFLAGS) -c -o keys.o src/keys.c
+pump.o: src/pump.c $(HDRS)
+	$(CC) $(CFLAGS) -c -o pump.o src/pump.c
+keys_conf.o: src/keys_conf.c $(HDRS)
+	$(CC) $(CFLAGS) -c -o keys_conf.o src/keys_conf.c
+hbnf_conf.o: src/hbnf_conf.c src/hbnf_conf.h
+	$(CC) $(CFLAGS) -c -o hbnf_conf.o src/hbnf_conf.c
+random_arc4.o: src/random_arc4.c src/random.h
+	$(CC) $(CFLAGS) -c -o random_arc4.o src/random_arc4.c
+random_getentropy.o: src/random_getentropy.c src/random.h
+	$(CC) $(CFLAGS) -c -o random_getentropy.o src/random_getentropy.c
+random_urandom.o: src/random_urandom.c src/random.h
+	$(CC) $(CFLAGS) -c -o random_urandom.o src/random_urandom.c
+
+test_vectors: tests/test_vectors.c src/rushlight.h random_@RANDOM@.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -Isrc -o test_vectors tests/test_vectors.c random_@RANDOM@.o $(LIBS)
+test_ossl: tests/test_ossl.c src/rushlight.h
+	$(CC) $(CFLAGS) $(LDFLAGS) -Isrc -o test_ossl tests/test_ossl.c -lcrypto $(LIBS)
+helper: tests/helper.c
+	$(CC) $(CFLAGS) $(LDFLAGS) -o helper tests/helper.c $(LIBS)
+
+check: rushlight $(TESTPROGS)
+	./test_vectors
+	@if [ -n "@OSSLTEST@" ]; then ./test_ossl; fi
+	sh tests/test_tunnel.sh
+
+# needs clang's libFuzzer; never part of all or check
+fuzz:
+	clang -g -O1 -fsanitize=fuzzer,address,undefined -D_DEFAULT_SOURCE -Isrc -o fuzz_rushlight tests/fuzz_rushlight.c src/keys_conf.c src/hbnf_conf.c
+	./fuzz_rushlight -max_total_time=$(FUZZTIME) -close_fd_mask=2 -max_len=4096
+
+# only for a change of grammar/keys.hbnf; needs hbnf
+regen-parsers:
+	HBNF="$(HBNF)" HBNF_TEMPLATES="$(HBNF_TEMPLATES)" sh grammar/regen.sh
+
+install: rushlight
+	mkdir -p $(DESTDIR)$(bindir) $(DESTDIR)$(includedir) $(DESTDIR)$(mandir)/man1 $(DESTDIR)$(mandir)/man3 $(DESTDIR)$(mandir)/man5 $(DESTDIR)$(mandir)/man7
+	cp rushlight $(DESTDIR)$(bindir)/rushlight
+	chmod 755 $(DESTDIR)$(bindir)/rushlight
+	cp src/rushlight.h $(DESTDIR)$(includedir)/rushlight.h
+	cp man/rushlight.1 $(DESTDIR)$(mandir)/man1/rushlight.1
+	cp man/rushlight.h.3 $(DESTDIR)$(mandir)/man3/rushlight.h.3
+	cp man/rushlight-keys.5 $(DESTDIR)$(mandir)/man5/rushlight-keys.5
+	cp man/rushlight-protocol.7 $(DESTDIR)$(mandir)/man7/rushlight-protocol.7
+
+uninstall:
+	rm -f $(DESTDIR)$(bindir)/rushlight $(DESTDIR)$(includedir)/rushlight.h $(DESTDIR)$(mandir)/man1/rushlight.1
+	rm -f $(DESTDIR)$(mandir)/man3/rushlight.h.3 $(DESTDIR)$(mandir)/man5/rushlight-keys.5 $(DESTDIR)$(mandir)/man7/rushlight-protocol.7
+
+clean:
+	rm -f rushlight test_vectors test_ossl helper fuzz_rushlight *.o
+
+distclean: clean
+	rm -f Makefile rushlight-$(VERSION).tar.gz
+
+DISTFILES = AUTHORS COPYING ChangeLog HACKING INSTALL Makefile.in NEWS README.md configure grammar man src tests
+
+dist:
+	grep '"$(VERSION)"' src/version.h >/dev/null
+	rm -rf rushlight-$(VERSION)
+	mkdir rushlight-$(VERSION)
+	cp -R $(DISTFILES) rushlight-$(VERSION)/
+	tar cf - rushlight-$(VERSION) | gzip -9 > rushlight-$(VERSION).tar.gz
+	rm -rf rushlight-$(VERSION)
+
+distcheck: dist
+	rm -rf distcheck.tmp
+	mkdir distcheck.tmp
+	cd distcheck.tmp && gzip -dc ../rushlight-$(VERSION).tar.gz | tar xf - && cd rushlight-$(VERSION) && ./configure && $(MAKE) && $(MAKE) check
+	rm -rf distcheck.tmp

@@ -1,0 +1,88 @@
+#! /bin/sh
+# configure -- written by hand: an old box needs only sh, make and a C compiler.
+#
+#   ./configure [--prefix=DIR] [--bindir=DIR] [--includedir=DIR] [--mandir=DIR] [CC=...] [CFLAGS=...] [LDFLAGS=...]
+set -e
+VERSION=0.1.0
+prefix=/usr/local
+bindir= includedir= mandir=
+CC=${CC:-cc}
+CFLAGS=${CFLAGS:--O2}
+LDFLAGS=${LDFLAGS:-}
+for a in "$@"; do
+    case $a in
+    --prefix=*) prefix=${a#*=} ;;
+    --bindir=*) bindir=${a#*=} ;;
+    --includedir=*) includedir=${a#*=} ;;
+    --mandir=*) mandir=${a#*=} ;;
+    CC=*) CC=${a#*=} ;;
+    CFLAGS=*) CFLAGS=${a#*=} ;;
+    LDFLAGS=*) LDFLAGS=${a#*=} ;;
+    -h|--help) sed -n '2,4p' "$0"; exit 0 ;;
+    *) echo "configure: unknown argument $a" >&2; exit 1 ;;
+    esac
+done
+[ -n "$bindir" ] || bindir=$prefix/bin
+[ -n "$includedir" ] || includedir=$prefix/include
+[ -n "$mandir" ] || mandir=$prefix/share/man
+srcdir=$(cd "$(dirname "$0")" && pwd)
+tmp=conftest.$$
+mkdir "$tmp"
+trap 'rm -rf "$tmp"' 0
+
+# try FLAGS SOURCE-TEXT [LIBS]: does it compile and link?
+try() {
+    printf '%s\n' "$2" > "$tmp/t.c"
+    $CC $1 $CFLAGS $LDFLAGS -o "$tmp/t" "$tmp/t.c" $3 >/dev/null 2>&1
+}
+
+printf 'checking for a C compiler... '
+try "" 'int main(void) { return 0; }' || { echo "no ($CC)"; exit 1; }
+echo "$CC"
+
+std=
+for f in -std=c17 -std=c99; do
+    if try "$f" 'int main(void) { for (int i = 0; i < 1; i++) ; return 0; }'; then std=$f; break; fi
+done
+[ -n "$std" ] || { echo "configure: $CC compiles neither C17 nor C99" >&2; exit 1; }
+echo "checking for the C standard... $std"
+
+posix='#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <netdb.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+int main(void) { struct addrinfo h; struct timespec t; char n[8] = "XXXXXX"; memset(&h, 0, sizeof h);
+  clock_gettime(CLOCK_MONOTONIC, &t); (void)fchmod(0, 0600); (void)mkstemp(n); (void)fsync(0); (void)fchown(0, 0, 0); return (int)h.ai_family; }'
+features=none
+for f in "" "-D_DEFAULT_SOURCE" "-D_XOPEN_SOURCE=700 -D_DEFAULT_SOURCE" "-D_GNU_SOURCE"; do
+    # -Werror=implicit-function-declaration is not known to every compiler: -Wall and a search of its output instead
+    printf '%s\n' "$posix" > "$tmp/t.c"
+    if $CC $std $f -Wall $CFLAGS $LDFLAGS -o "$tmp/t" "$tmp/t.c" >"$tmp/log" 2>&1 && ! grep 'implicit' "$tmp/log" >/dev/null; then features=$f; break; fi
+    if $CC $std $f -Wall $CFLAGS $LDFLAGS -o "$tmp/t" "$tmp/t.c" -lrt >"$tmp/log" 2>&1 && ! grep 'implicit' "$tmp/log" >/dev/null; then features=$f; LIBS=-lrt; break; fi
+done
+[ "$features" != none ] || { cat "$tmp/log" >&2; echo "configure: this system lacks something POSIX" >&2; exit 1; }
+echo "checking for the feature macros... ${features:-none needed} ${LIBS:-}"
+
+printf 'checking for random bytes... '
+if try "$std $features -Werror" '#include <stdlib.h>
+int main(void) { char b[4]; arc4random_buf(b, 4); return 0; }'; then random=arc4
+elif try "$std $features -Werror" '#include <unistd.h>
+#include <sys/types.h>
+#include <sys/random.h>
+int main(void) { char b[4]; return getentropy(b, 4); }'; then random=getentropy
+else random=urandom; fi
+echo "$random"
+
+printf 'checking for an OpenSSL to test the ciphers against... '
+if try "$std $features" '#include <openssl/evp.h>
+int main(void) { return !EVP_chacha20_poly1305(); }' -lcrypto; then openssl=test_ossl; echo yes; else openssl=; echo "no (make check leaves that test out)"; fi
+
+sed -e "s|@VERSION@|$VERSION|g" -e "s|@CC@|$CC|g" -e "s|@CFLAGS@|$std $features $CFLAGS -Wall|g" -e "s|@LDFLAGS@|$LDFLAGS|g" \
+    -e "s|@LIBS@|${LIBS:-}|g" -e "s|@RANDOM@|$random|g" -e "s|@OSSLTEST@|$openssl|g" \
+    -e "s|@prefix@|$prefix|g" -e "s|@bindir@|$bindir|g" -e "s|@includedir@|$includedir|g" -e "s|@mandir@|$mandir|g" \
+    "$srcdir/Makefile.in" > Makefile
+echo "wrote Makefile"

@@ -1,0 +1,92 @@
+.TH RUSHLIGHT 1 "December 2026" "rushlight 0.1.0" "User Commands"
+.SH NAME
+rushlight \- an encrypted TCP tunnel that needs no TLS library
+.SH SYNOPSIS
+.B rushlight serve \-l
+.IR ADDR:PORT " \fB\-t\fR " ADDR:PORT " [\fB\-k\fR " KEYFILE ]
+.br
+.B rushlight connect \-l
+.IR ADDR:PORT " [\fB\-t\fR " HOST:PORT "] [\fB\-n\fR " NAME "] [\fB\-k\fR " KEYFILE ]
+.br
+.B rushlight new\-key
+.IR NAME " [\fB\-s\fR " HOST:PORT "] [\fB\-k\fR " KEYFILE ]
+.br
+.B rushlight add\-key
+.IR FILE |\- " [\fB\-k\fR " KEYFILE ]
+.SH DESCRIPTION
+.B serve
+takes rushlight connections on
+.B \-l
+and passes their contents on, in the clear, to the service at
+.BR \-t .
+.B connect
+takes plain connections on
+.B \-l
+and carries each to the
+.B serve
+at
+.BR \-t .
+Between the two the traffic is encrypted and authenticated (see
+.BR rushlight\-protocol (7)).
+Any TCP protocol passes, whichever end speaks first, and each direction can end on its own.
+.PP
+Both ends hold a key.
+.B new\-key
+makes one, adds it to the key file and prints a copy for the other machine;
+.B add\-key
+takes such a copy.  Either end can make it.  Carry the copy over a channel you trust, and delete it afterwards.
+.PP
+A connection that breaks is reset, not closed, so that a cut off transfer cannot pass for a whole one.  When a key's
+line is removed from the server's file, its connections are cut within a few seconds.
+.SH OPTIONS
+.TP
+.BI \-l " ADDR:PORT"
+where to listen.  A port alone means this machine only; \fB*\fR means every IPv4 address; an IPv6 address is
+written in brackets.
+.TP
+.BI \-t " HOST:PORT"
+where to connect.
+.B connect
+takes it from the key file's \fBserver\fR line when not given.
+.TP
+.BI \-n " NAME"
+the key to use, for
+.B connect
+with a file that holds more than one.
+.TP
+.BI \-s " HOST:PORT"
+for
+.BR new\-key :
+what clients connect to, written into the copy.
+.TP
+.BI \-k " KEYFILE"
+the key file, instead of the one under FILES.
+.TP
+.BR \-h ", " \-\-help
+as the first argument: help, and exit.
+.TP
+.BR \-V ", " \-\-version
+as the first argument: the version, and exit.
+.SH FILES
+.TP
+.I $XDG_CONFIG_HOME/rushlight/keys
+or
+.I $HOME/.config/rushlight/keys
+\- see
+.BR rushlight\-keys (5).
+.SH LIMITS
+A process for each connection: 64 at once, and 8 that have not yet proven a key.  The handshake must be done in 5
+seconds.  A keepalive goes every 15 seconds, and 45 seconds of silence ends a connection.
+.SH SECURITY
+The cryptography is this package's own and has not been independently audited.  Where TLS or ssh can be had, use
+them.  What the tunnel carries reaches the service at
+.B \-t
+in the clear, so that should be on the same machine.  The service sees every connection come from
+.BR rushlight ,
+not from the client's address.
+.SH "EXIT STATUS"
+0 on success, 1 on an error, 2 on a wrong command line.
+.SH "SEE ALSO"
+.BR rushlight\-keys (5),
+.BR rushlight\-protocol (7),
+.BR rushlight.h (3)

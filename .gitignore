@@ -1,0 +1,11 @@
+*.o
+rushlight
+test_vectors
+test_ossl
+helper
+fuzz_rushlight
+Makefile
+*.tar.gz
+*.tmp
+conftest.*
+crash-*

@@ -1,0 +1,32 @@
+Installing rushlight
+====================
+
+You need sh, make and a C compiler that knows C99.  Nothing else.
+
+    ./configure
+    make
+    make check
+    make install            (as root, or with --prefix under your home)
+
+configure takes --prefix, --bindir, --includedir, --mandir, CC=, CFLAGS= and LDFLAGS=.
+make check runs the RFC examples and a tunnel on this machine; if a modern OpenSSL is found it also compares
+the ciphers with it, which is the only use made of OpenSSL.
+
+Running it at boot
+------------------
+
+rushlight stays in the foreground and writes what happens to standard error.  Under systemd:
+
+    [Service]
+    ExecStart=/usr/local/bin/rushlight serve -l *:7000 -t 127.0.0.1:80 -k /etc/rushlight/keys
+    Restart=always
+    User=rushlight
+
+On an old BSD, in /etc/rc.local:
+
+    /usr/bin/su -m rushlight -c '/usr/local/bin/rushlight serve -l "*:7000" -t 127.0.0.1:80 \
+        -k /etc/rushlight/keys 2>&1 | logger -t rushlight' &
+
+The key file must be readable by that user and by nobody else.
+
+Removing it:  make uninstall
