@@ -21,6 +21,9 @@ It is for machines that cannot build a modern TLS stack. A C99 compiler, `make` 
 
 </div>
 
+**rushlight lets you incorporate secure tunnels into your program as a single header file, only 1000 lines of code,
+a complete lightweight encryption and handshake and keyhandling solution for basic use cases.**  See [The header](#the-header).
+
 ## Do you need it?
 
 | the old machine… | use |
