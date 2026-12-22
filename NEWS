@@ -1,3 +1,7 @@
+rushlight 0.1.1 (2026-12-21)
+  Documents only: a README with diagrams, the Pages site, and rushlight described as what it is, a lightweight tunnel for simple jobs
+  that need some security.  The program is unchanged.
+
 rushlight 0.1.0 (2026-12-21)
   First release.  The tunnel, the key file and the single-header library, taken from the "light link" of
   wincan 1.3 and made general: it carries any TCP connection.  Not compatible with that link.

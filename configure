@@ -3,7 +3,7 @@
 #
 #   ./configure [--prefix=DIR] [--bindir=DIR] [--includedir=DIR] [--mandir=DIR] [CC=...] [CFLAGS=...] [LDFLAGS=...]
 set -e
-VERSION=0.1.0
+VERSION=0.1.1
 prefix=/usr/local
 bindir= includedir= mandir=
 CC=${CC:-cc}
