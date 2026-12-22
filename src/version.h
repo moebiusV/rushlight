@@ -2,6 +2,6 @@
 #ifndef VERSION_H
 #define VERSION_H
 
-static const char *const rushlight_version = "0.1.1";
+static const char *const rushlight_version = "0.1.2";
 
 #endif
