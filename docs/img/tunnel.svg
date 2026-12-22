@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 275" width="900" height="275" role="img" aria-labelledby="t d">
+  <title id="t">The tunnel</title>
+  <desc id="d">A program talks to rushlight connect on its own machine; the traffic crosses the network encrypted to rushlight serve on the old box, which passes it to the service.</desc>
+  <rect width="900" height="275" rx="14" fill="#0e1218"/>
+  <g font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif">
+  <text x="450" y="34" font-size="17" fill="#d6dce2" text-anchor="middle" font-weight="700">Plain on each machine, encrypted between them</text>
+  <rect x="20" y="60" width="360" height="190" rx="12" fill="#161d27" stroke="#2d3a4b"/>
+  <text x="200" y="84" font-size="12" fill="#8aa4bd" text-anchor="middle">your machine</text>
+  <rect x="520" y="60" width="360" height="190" rx="12" fill="#161d27" stroke="#2d3a4b"/>
+  <text x="700" y="84" font-size="12" fill="#8aa4bd" text-anchor="middle">the old box</text>
+  <rect x="40" y="105" width="130" height="90" rx="12" fill="#1d2430" stroke="#2d3a4b"/>
+  <text x="105" y="145" font-size="15" fill="#d6dce2" text-anchor="middle" font-weight="700">your program</text>
+  <text x="105" y="170" font-size="12" fill="#8aa4bd" text-anchor="middle">any TCP client</text>
+  <rect x="230" y="105" width="130" height="90" rx="12" fill="#1d2430" stroke="#f0b44c"/>
+  <text x="295" y="145" font-size="15" fill="#d6dce2" text-anchor="middle" font-weight="700">rushlight</text>
+  <text x="295" y="170" font-size="12" fill="#8aa4bd" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">connect</text>
+  <rect x="540" y="105" width="130" height="90" rx="12" fill="#1d2430" stroke="#f0b44c"/>
+  <text x="605" y="145" font-size="15" fill="#d6dce2" text-anchor="middle" font-weight="700">rushlight</text>
+  <text x="605" y="170" font-size="12" fill="#8aa4bd" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">serve</text>
+  <rect x="730" y="105" width="130" height="90" rx="12" fill="#1d2430" stroke="#2d3a4b"/>
+  <text x="795" y="145" font-size="15" fill="#d6dce2" text-anchor="middle" font-weight="700">the service</text>
+  <text x="795" y="170" font-size="12" fill="#8aa4bd" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">127.0.0.1:80</text>
+  <line x1="170" y1="150" x2="221" y2="150" stroke="#6fa8dc" stroke-width="3"/>
+  <path d="M230 150 l-11 -6 v12 z" fill="#6fa8dc"/>
+  <line x1="670" y1="150" x2="721" y2="150" stroke="#6fa8dc" stroke-width="3"/>
+  <path d="M730 150 l-11 -6 v12 z" fill="#6fa8dc"/>
+  <line x1="360" y1="150" x2="531" y2="150" stroke="#f0b44c" stroke-width="3"/>
+  <path d="M540 150 l-11 -6 v12 z" fill="#f0b44c"/>
+  <text x="450" y="135" font-size="12" fill="#f0b44c" text-anchor="middle">ChaCha20-Poly1305</text>
+  <text x="450" y="175" font-size="12" fill="#8aa4bd" text-anchor="middle">the network</text>
+  <text x="200" y="228" font-size="12" fill="#6fa8dc" text-anchor="middle">plain, on this machine only</text>
+  <text x="700" y="228" font-size="12" fill="#6fa8dc" text-anchor="middle">plain, on this machine only</text>
+  </g>
+</svg>

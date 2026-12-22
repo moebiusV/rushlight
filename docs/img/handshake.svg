@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 375" width="900" height="375" role="img" aria-labelledby="t d">
+  <title id="t">The handshake</title>
+  <desc id="d">The client sends its key id, time step and a fresh public key; the server replies with its own and a tag; the client's first record proves it holds the key.</desc>
+  <rect width="900" height="375" rx="14" fill="#0e1218"/>
+  <g font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif">
+  <text x="450" y="34" font-size="17" fill="#d6dce2" text-anchor="middle" font-weight="700">The handshake: one round trip</text>
+  <rect x="50" y="55" width="160" height="40" rx="12" fill="#161d27" stroke="#f0b44c"/>
+  <text x="130" y="80" font-size="15" fill="#d6dce2" text-anchor="middle" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">connect</text>
+  <line x1="130" y1="95" x2="130" y2="330" stroke="#2d3a4b" stroke-width="2" stroke-dasharray="4 4"/>
+  <rect x="690" y="55" width="160" height="40" rx="12" fill="#161d27" stroke="#f0b44c"/>
+  <text x="770" y="80" font-size="15" fill="#d6dce2" text-anchor="middle" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">serve</text>
+  <line x1="770" y1="95" x2="770" y2="330" stroke="#2d3a4b" stroke-width="2" stroke-dasharray="4 4"/>
+  <line x1="130" y1="140" x2="761" y2="140" stroke="#6fa8dc" stroke-width="3"/>
+  <path d="M770 140 l-11 -6 v12 z" fill="#6fa8dc"/>
+  <text x="450" y="130" font-size="13" fill="#d6dce2" text-anchor="middle">“RUSH” · version · key id · time step · fresh X25519 key</text>
+  <text x="450" y="160" font-size="12" fill="#8aa4bd" text-anchor="middle">53 bytes, in the clear</text>
+  <line x1="770" y1="210" x2="139" y2="210" stroke="#f0b44c" stroke-width="3"/>
+  <path d="M130 210 l11 -6 v12 z" fill="#f0b44c"/>
+  <text x="450" y="200" font-size="13" fill="#d6dce2" text-anchor="middle">time step · fresh X25519 key · tag</text>
+  <text x="450" y="230" font-size="12" fill="#8aa4bd" text-anchor="middle">the tag proves the server holds the key</text>
+  <line x1="130" y1="280" x2="761" y2="280" stroke="#6fa8dc" stroke-width="3"/>
+  <path d="M770 280 l-11 -6 v12 z" fill="#6fa8dc"/>
+  <text x="450" y="270" font-size="13" fill="#d6dce2" text-anchor="middle">first record: a ping</text>
+  <text x="450" y="300" font-size="12" fill="#8aa4bd" text-anchor="middle">it proves the client holds the key; only now is the service contacted</text>
+  <text x="450" y="352" font-size="12" fill="#8aa4bd" text-anchor="middle">Session keys come from the shared secret, the half minute, and a key exchange thrown away afterwards.</text>
+  </g>
+</svg>

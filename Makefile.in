@@ -78,7 +78,7 @@ clean:
 distclean: clean
 	rm -f Makefile rushlight-$(VERSION).tar.gz
 
-DISTFILES = AUTHORS COPYING ChangeLog HACKING INSTALL Makefile.in NEWS README.md configure grammar man src tests
+DISTFILES = AUTHORS COPYING ChangeLog HACKING INSTALL Makefile.in NEWS README.md configure docs grammar man src tests tools
 
 dist:
 	grep '"$(VERSION)"' src/version.h >/dev/null

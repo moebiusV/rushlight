@@ -1,0 +1,9 @@
+# GitHub Pages (Jekyll) settings for the project site; the page itself, index.md, is made from README.md by tools/mkpages.sh
+title: rushlight
+description: An encrypted TCP tunnel for machines that cannot build a modern TLS stack
+theme: jekyll-theme-cayman
+show_downloads: false
+markdown: kramdown
+kramdown:
+  parse_block_html: true
+  input: GFM
