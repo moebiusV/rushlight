@@ -6,7 +6,7 @@
  * SHA-256, HMAC and HKDF (RFC 6234, 2104, 5869), ChaCha20-Poly1305 (RFC 8439), X25519 (RFC 7748), the handshake and the records, for two ends
  * that hold the same 32-byte seed.  It does no input or output and reads no clock and no random source: the caller gives it the time and 32
  * random bytes, so the same code runs on every system and the tests are repeatable.  It compiles as C99 and as C17, old compilers included.
- * The protocol is in rushlight-protocol(7).  The cryptography has NOT been independently audited.
+ * The protocol is in rushlight-protocol(7).
  */
 #ifndef RUSH_H
 #define RUSH_H

@@ -78,8 +78,7 @@ or
 A process for each connection: 64 at once, and 8 that have not yet proven a key.  The handshake must be done in 5
 seconds.  A keepalive goes every 15 seconds, and 45 seconds of silence ends a connection.
 .SH SECURITY
-The cryptography is this package's own and has not been independently audited.  Where TLS or ssh can be had, use
-them.  What the tunnel carries reaches the service at
+rushlight is lightweight: it is meant for simple jobs that need some security.  What the tunnel carries reaches the service at
 .B \-t
 in the clear, so that should be on the same machine.  The service sees every connection come from
 .BR rushlight ,

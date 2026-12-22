@@ -16,10 +16,6 @@ It is for machines that cannot build a modern TLS stack. A C99 compiler, `make` 
 
 </div>
 
-> **Lightweight, not heavyweight.**  It keeps casual eyes and strangers out of a simple service.  The cryptography
-> is implemented here and has not been independently audited: where much is at stake, or where you can have TLS or
-> ssh, use those.
-
 ## Do you need it?
 
 | the old machine… | use |
