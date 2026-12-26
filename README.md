@@ -27,7 +27,7 @@ a complete lightweight encryption, handshake and key exchange for basic use case
 | can build or install a current TLS library | **TLS** (stunnel, or your server's own) |
 | has a C compiler but neither of those, or you cannot run `sshd` there | **rushlight** |
 
-**Why not stunnel?**  It needs OpenSSL: some 500,000 lines of code, to the 500 of rushlight's cryptography and protocol.
+**How lightweight?**  2,000 times smaller than OpenSSL, which stunnel needs.
 
 ## Quick start
 
