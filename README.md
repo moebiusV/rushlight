@@ -71,11 +71,9 @@ so there is nothing else to type.
 | clocks | matter for certificate dates | must agree to within 30 to 60 seconds |
 | in your own program | no: it is a program, and to build TLS in you link a TLS library | one header, about 500 lines |
 
-**Is the header better than stunnel?**  Not in general; it does a different job.  stunnel is not something you
-compile into a program, so the header's real rival is a TLS library.  The header is the better choice when both
-ends are yours and you cannot have, or do not want, that library: it is one file that a person can read in an
-evening, with no dependency and no build system.  TLS is the better choice whenever the other end is not yours,
-or you need certificates.
+**Is the header better than stunnel?**  For building a tunnel into your own program, yes: stunnel is a separate
+program on top of OpenSSL, and the header is 500 lines that compile into yours.  Between two machines that can
+build OpenSSL, no: use stunnel.
 
 ## How it works
 
