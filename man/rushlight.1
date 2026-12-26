@@ -109,6 +109,15 @@ A process for each connection: 64 at once, 16 that have not yet proven a key, an
 address (an IPv6 /64 counts as one).  The handshake must be done in 5 seconds.  A keepalive goes every 15 seconds, and 45 seconds of silence ends a
 connection.
 .SH SECURITY
+On OpenBSD each process gives up, with
+.BR pledge (2),
+what it no longer needs, and a running tunnel sees with
+.BR unveil (2)
+only the key file and the files of the resolver.
+.PP
+.B rushlight
+needs no privilege: run it as a user of its own, not as root.
+.PP
 rushlight is lightweight: it is meant for simple jobs that need some security.  What the tunnel carries reaches the service at
 .B \-t
 in the clear, so that should be on the same machine.  The service sees every connection come from

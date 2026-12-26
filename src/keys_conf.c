@@ -1,5 +1,5 @@
 /*
- * keys_conf.c -- streaming C99 parser for the rushlight key file (rushlight-keys(5)).
+ * keys_conf.c -- C99 parser for the rushlight key file (rushlight-keys(5)).
  *
  * Copyright (c) 2026 David Walther.  ISC licence: see COPYING.
  *
@@ -10,7 +10,6 @@
  * Every temporary line and token buffer is wiped after use, and error messages
  * never echo line contents or secret values.
  */
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -148,56 +147,16 @@ static int parse_line(const char *line, const char *label, size_t lineno, struct
         if (memcmp(c->keys[i].id, k.id, sizeof k.id) == 0) { report(label, lineno, "duplicate key id"); goto done; }
     }
     memcpy(k.name, toks[1], strlen(toks[1]) + 1);
-    p = realloc(c->keys, (c->nkeys + 1) * sizeof *p);
+    p = malloc((c->nkeys + 1) * sizeof *p);                 /* not realloc, which frees the old secrets unwiped */
     if (!p) { report(label, lineno, "out of memory"); goto done; }
+    if (c->nkeys) { memcpy(p, c->keys, c->nkeys * sizeof *p); rush_wipe(c->keys, c->nkeys * sizeof *p); }
+    free(c->keys);
     c->keys = p;
     c->keys[c->nkeys++] = k;
     rc = 0;
 done:
     rush_wipe(toks, sizeof toks);
     rush_wipe(&k, sizeof k);
-    return rc;
-}
-
-int keys_conf_parse_stream(FILE *f, const char *label, struct keys_conf *c)
-{
-    char line[KEYS_CONF_LINE_MAX];
-    size_t lineno = 0, len = 0;
-    int ch, rc = 0;
-
-    if (!label) label = "keys";
-    while ((ch = fgetc(f)) != EOF) {
-        if (ch == '\0') {
-            report(label, lineno + 1, "embedded NUL byte");
-            rc = -1;
-            break;
-        }
-        if (ch == '\n') {
-            lineno++;
-            line[len] = '\0';
-            if (parse_line(line, label, lineno, c) != 0) { rc = -1; break; }
-            rush_wipe(line, sizeof line);
-            len = 0;
-            continue;
-        }
-        if (len + 1 >= sizeof line) {
-            report(label, lineno + 1, "line too long");
-            rc = -1;
-            break;
-        }
-        line[len++] = (char)ch;
-    }
-    if (rc == 0 && ferror(f)) {
-        report(label, lineno + 1, "read error");
-        rc = -1;
-    }
-    if (rc == 0 && len > 0) {
-        lineno++;
-        line[len] = '\0';
-        if (parse_line(line, label, lineno, c) != 0) rc = -1;
-    }
-    rush_wipe(line, sizeof line);
-    if (rc != 0) keys_conf_free(c);
     return rc;
 }
 
@@ -237,19 +196,6 @@ int keys_conf_parse_buf(const char *buf, size_t len, const char *label, struct k
     }
     rush_wipe(line, sizeof line);
     if (rc != 0) keys_conf_free(c);
-    return rc;
-}
-
-int keys_conf_parse(const char *path, struct keys_conf *c)
-{
-    FILE *f = fopen(path, "r");
-    int rc;
-    if (!f) {
-        fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno));
-        return -1;
-    }
-    rc = keys_conf_parse_stream(f, path, c);
-    fclose(f);
     return rc;
 }
 

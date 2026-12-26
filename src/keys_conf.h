@@ -5,7 +5,6 @@
 #define KEYS_CONF_H
 
 #include <stddef.h>
-#include <stdio.h>
 
 enum { KEYS_CONF_LINE_MAX = 1024 };
 
@@ -29,11 +28,9 @@ int keys_conf_good_name(const char *s);
 /* 1 if s can be a key's server (HOST:PORT) */
 int keys_conf_good_server(const char *s);
 
-/* Parse a key file, stream, or memory buffer into *c (initialized by keys_conf_init).
+/* Parse the text of a key file into *c (initialized by keys_conf_init).
  * Returns 0, or -1 after printing errors as "label:line: message" (never quoting secrets).
  * On error, *c is wiped and freed so a bad file grants nothing. */
-int keys_conf_parse(const char *path, struct keys_conf *c);
-int keys_conf_parse_stream(FILE *f, const char *label, struct keys_conf *c);
 int keys_conf_parse_buf(const char *buf, size_t len, const char *label, struct keys_conf *c);
 
 /* If line is a `key <name> ...` entry, copy <name> into out and return 1; else return 0. */

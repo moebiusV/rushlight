@@ -31,6 +31,16 @@ chmod 644 "$d/insecure.keys"
 $r serve -l 127.0.0.1:$((base + 9)) -t 127.0.0.1:$pe_port -k "$d/insecure.keys" 2>/dev/null; [ $? -ne 0 ]; ok $? "serve refuses insecure keyfile mode"
 chmod 600 "$d/insecure.keys"
 
+# editing: comments stay, a last line without a newline stays whole, a file too big is refused
+printf '# mine' > "$d/edit.keys"; chmod 600 "$d/edit.keys"
+$r new-key one -k "$d/edit.keys" >/dev/null 2>&1; $r new-key two -k "$d/edit.keys" >/dev/null 2>&1
+printf '# end' >> "$d/edit.keys"
+$r del-key one -k "$d/edit.keys" 2>/dev/null; ok $? "del-key among comments"
+[ "$(sed 's/^key "two".*/two/' "$d/edit.keys" | tr '\n' ,)" = "# mine,two,# end," ]; ok $? "the other lines are kept"
+awk 'BEGIN { for (i = 0; i < 20000; i++) print "# ................................................................" }' > "$d/huge.keys"
+chmod 600 "$d/huge.keys"
+$r new-key x -k "$d/huge.keys" >/dev/null 2>&1; [ $? -ne 0 ]; ok $? "a key file over 1 MiB is refused"
+
 $h echo $pe_port & pe=$!
 $r serve -l 127.0.0.1:$sv_port -t 127.0.0.1:$pe_port -k "$d/server.keys" 2>"$d/serve.log" & ps=$!
 $r serve -l 127.0.0.1:$sv2_port -t 127.0.0.1:$pe_port -k "$d/server2.keys" 2>"$d/serve2b.log" & ps2=$!

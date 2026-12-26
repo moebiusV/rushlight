@@ -1,5 +1,18 @@
 2026-12-26  David Walther
 
+	* src/sandbox.h, src/sandbox_openbsd.c, src/sandbox_none.c: pledge and unveil on OpenBSD.
+	* src/main.c, configure, Makefile.in, man/rushlight.1, HACKING, NEWS: use them.
+
+2026-12-26  David Walther
+
+	* src/keys.c: read and write the key file with read(2) and write(2) through wiped buffers; one
+	rewrite for add and delete, short writes looped, the directory synced; at most 1 MiB.
+	* src/keys_conf.[ch]: one parser, over memory; wipe the old array when it grows.
+	* src/main.c: non-blocking listeners; no pointer before the start of a string.
+	* tests/test_tunnel.sh, man/rushlight-keys.5, NEWS: to match.
+
+2026-12-26  David Walther
+
 	* configure: arc4random only on OpenBSD 5.5 and later.
 	* src/main.c: count an IPv6 /64 as one address.
 	* src/keys.c: open the key file once and check what was opened.

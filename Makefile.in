@@ -12,8 +12,8 @@ docdir = @docdir@
 DESTDIR =
 FUZZTIME = 60
 
-OBJS = main.o keys.o pump.o keys_conf.o random_@RANDOM@.o
-HDRS = src/rushlight.h src/keys.h src/keys_conf.h src/pump.h src/random.h src/version.h
+OBJS = main.o keys.o pump.o keys_conf.o random_@RANDOM@.o sandbox_@SANDBOX@.o
+HDRS = src/rushlight.h src/keys.h src/keys_conf.h src/pump.h src/random.h src/sandbox.h src/version.h
 TESTPROGS = test_vectors helper test_client @OSSLTEST@
 EXAMPLES = README client.c server.c record.h
 
@@ -36,6 +36,10 @@ random_getentropy.o: src/random_getentropy.c src/random.h
 	$(CC) $(CFLAGS) -c -o random_getentropy.o src/random_getentropy.c
 random_urandom.o: src/random_urandom.c src/random.h
 	$(CC) $(CFLAGS) -c -o random_urandom.o src/random_urandom.c
+sandbox_openbsd.o: src/sandbox_openbsd.c src/sandbox.h
+	$(CC) $(CFLAGS) -c -o sandbox_openbsd.o src/sandbox_openbsd.c
+sandbox_none.o: src/sandbox_none.c src/sandbox.h
+	$(CC) $(CFLAGS) -c -o sandbox_none.o src/sandbox_none.c
 
 test_vectors: tests/test_vectors.c src/rushlight.h random_@RANDOM@.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -Isrc -o test_vectors tests/test_vectors.c random_@RANDOM@.o $(LIBS)

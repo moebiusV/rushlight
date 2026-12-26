@@ -84,12 +84,16 @@ int main(void) { char b[4]; return getentropy(b, 4); }'; then random=getentropy
 else random=urandom; fi
 echo "$random"
 
+printf 'checking for pledge and unveil... '
+if try "$std $features -Werror" '#include <unistd.h>
+int main(void) { return pledge("stdio", NULL) + unveil(NULL, NULL); }'; then sandbox=openbsd; echo yes; else sandbox=none; echo no; fi
+
 printf 'checking for an OpenSSL to test the ciphers against... '
 if try "$std $features" '#include <openssl/evp.h>
 int main(void) { return !EVP_chacha20_poly1305(); }' -lcrypto; then openssl=test_ossl; echo yes; else openssl=; echo "no (make check leaves that test out)"; fi
 
 sed -e "s|@VERSION@|$VERSION|g" -e "s|@CC@|$CC|g" -e "s|@CFLAGS@|$std $features $CFLAGS -Wall|g" -e "s|@LDFLAGS@|$LDFLAGS|g" \
-    -e "s|@LIBS@|${LIBS:-}|g" -e "s|@RANDOM@|$random|g" -e "s|@OSSLTEST@|$openssl|g" \
+    -e "s|@LIBS@|${LIBS:-}|g" -e "s|@RANDOM@|$random|g" -e "s|@SANDBOX@|$sandbox|g" -e "s|@OSSLTEST@|$openssl|g" \
     -e "s|@prefix@|$prefix|g" -e "s|@bindir@|$bindir|g" -e "s|@includedir@|$includedir|g" -e "s|@mandir@|$mandir|g" -e "s|@docdir@|$docdir|g" \
     "$srcdir/Makefile.in" > Makefile
 echo "wrote Makefile"

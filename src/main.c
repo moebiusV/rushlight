@@ -26,6 +26,7 @@
 #include "pump.h"
 #include "random.h"
 #include "rushlight.h"
+#include "sandbox.h"
 #include "version.h"
 
 enum { MAX_CONN = 64, MAX_UNPROVEN = 16, MAX_UNPROVEN_PER_IP = 2, HANDSHAKE_MS = 5000, MAX_LISTEN = 8 };
@@ -73,16 +74,17 @@ static int parse_addr(const char *s, struct addr *a)
 {
     const char *colon = strrchr(s, ':'), *h = s;
     size_t n;
-    if (!colon) { snprintf(a->host, sizeof a->host, "127.0.0.1"); colon = s - 1; }
+    if (!colon) snprintf(a->host, sizeof a->host, "127.0.0.1");
     else {
         n = (size_t)(colon - s);
         if (n >= 2 && h[0] == '[' && h[n - 1] == ']') { h++; n -= 2; }
         if (n == 0 || n >= sizeof a->host) return -1;
         memcpy(a->host, h, n); a->host[n] = 0;
     }
-    n = strlen(colon + 1);
-    if (n == 0 || n > 5 || strspn(colon + 1, "0123456789") != n || atol(colon + 1) < 1 || atol(colon + 1) > 65535) return -1;
-    memcpy(a->port, colon + 1, n + 1);
+    h = colon ? colon + 1 : s;                         /* the port */
+    n = strlen(h);
+    if (n == 0 || n > 5 || strspn(h, "0123456789") != n || atol(h) < 1 || atol(h) > 65535) return -1;
+    memcpy(a->port, h, n + 1);
     return 0;
 }
 
@@ -106,11 +108,7 @@ static int listen_on(const struct addr *a, int *fds, int cap)
     if (!res) { say("%s: no such address", a->host); return 0; }
     for (p = res; p && n < cap; p = p->ai_next) {
         int fd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
-        if (fd < 0) {
-            last_err = errno;
-            if (errno == EAFNOSUPPORT || errno == EPROTONOSUPPORT) continue;
-            continue;
-        }
+        if (fd < 0) { last_err = errno; continue; }
 #ifdef IPV6_V6ONLY
         if (p->ai_family == AF_INET6) setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof one);
 #endif
@@ -118,9 +116,9 @@ static int listen_on(const struct addr *a, int *fds, int cap)
         if (bind(fd, p->ai_addr, p->ai_addrlen) != 0 || listen(fd, 16) != 0) {
             last_err = errno;
             close(fd);
-            if (last_err == EAFNOSUPPORT || last_err == EPROTONOSUPPORT || last_err == EADDRNOTAVAIL) continue;
             continue;
         }
+        pump_nonblock(fd);                             /* a client that gives up between poll and accept must not stop the loop */
         fds[n++] = fd;
     }
     freeaddrinfo(res);
@@ -225,6 +223,26 @@ static int still_allowed(void *arg)
     return w->ok;
 }
 
+/* a process that cannot give up what it should does not go on */
+static int confine(const char *promises)
+{
+    if (sandbox_pledge(promises) == 0) return 0;
+    say("pledge: %s", strerror(errno));
+    return -1;
+}
+
+/* a running tunnel sees the key file and what the resolver reads, and nothing else */
+static int hide_files(const char *keyfile)
+{
+    static const char *const resolver[] = { "/etc/hosts", "/etc/resolv.conf", "/etc/services" };
+    size_t i;
+    if (sandbox_unveil(keyfile, "r") != 0) { say("unveil %s: %s", keyfile, strerror(errno)); return -1; }
+    for (i = 0; i < sizeof resolver / sizeof *resolver; i++)
+        if (sandbox_unveil(resolver[i], "r") != 0 && errno != ENOENT) { say("unveil %s: %s", resolver[i], strerror(errno)); return -1; }
+    if (sandbox_unveil(NULL, NULL) != 0) { say("unveil: %s", strerror(errno)); return -1; }
+    return 0;
+}
+
 /* serve: one connection from a client; proven_fd is closed once the client has shown that it holds a key */
 static void serve_one(const struct conf *c, int wire, int proven_fd)
 {
@@ -234,6 +252,7 @@ static void serve_one(const struct conf *c, int wire, int proven_fd)
     RushSession s;
     int known, rc, plain;
 
+    if (confine("stdio rpath inet dns") != 0) return;
     pump_nonblock(wire);
     memset(&w, 0, sizeof w);
     memset(&s, 0, sizeof s);
@@ -258,6 +277,7 @@ static void serve_one(const struct conf *c, int wire, int proven_fd)
     close(proven_fd);
     say("%s connected", w.key.name);
     if ((plain = dial(&c->target)) < 0) { say("cannot reach %s:%s", c->target.host, c->target.port); goto done; }
+    if (confine("stdio rpath inet") != 0) { reset_on_close(plain); close(plain); goto done; }   /* inet: for SO_LINGER */
     if (pump(plain, wire, &s, still_allowed, &w) != 0) { reset_on_close(plain); say("%s: the connection was cut off", w.key.name); }
     close(plain);
 done:
@@ -278,8 +298,10 @@ static void connect_one(const struct conf *c, int plain)
     memset(&k, 0, sizeof k);
     memset(&cl, 0, sizeof cl);
     memset(&s, 0, sizeof s);
+    if (confine("stdio rpath inet dns") != 0) goto done;
     if (find_key(c->keyfile, NULL, c->name, &k) != 0) { say("no key: %s", c->keyfile); goto done; }
     if ((wire = dial(&c->target)) < 0) { say("cannot reach %s:%s", c->target.host, c->target.port); goto done; }
+    if (confine("stdio inet") != 0) goto done;
     pump_nonblock(wire);
     if (random_fill(eph, sizeof eph) != 0) { say("no random bytes"); goto done; }
     deadline = pump_now_ms() + HANDSHAKE_MS;
@@ -340,6 +362,7 @@ static int run(const struct conf *c)
 
     nls = listen_on(&c->listen, ls, MAX_LISTEN);
     if (nls == 0) return 1;
+    if (hide_files(c->keyfile) != 0 || confine("stdio rpath inet dns proc") != 0) return 1;
     say("%s on %s:%s, %s %s:%s", c->serving ? "serving" : "listening", c->listen.host, c->listen.port,
         c->serving ? "passing on to" : "to the server at", c->target.host, c->target.port);
     for (;;) {
@@ -361,7 +384,7 @@ static int run(const struct conf *c)
             pid_t pid;
             if (!(p[k].revents & POLLIN)) continue;
             if ((fd = accept(ls[k], (struct sockaddr *)&ss, &slen)) < 0) {
-                if (errno != EINTR && errno != ECONNABORTED) { say("accept: %s", strerror(errno)); sleep(1); }
+                if (errno != EINTR && errno != ECONNABORTED && errno != EAGAIN && errno != EWOULDBLOCK) { say("accept: %s", strerror(errno)); sleep(1); }
                 continue;
             }
             extract_peer_ip(&ss, &peer);
@@ -442,6 +465,9 @@ int main(int argc, char **argv)
     if (optind != argc) { usage(stderr); return 2; }
     if (keyfile ? strlen(keyfile) >= sizeof c.keyfile : keys_default_path(c.keyfile, sizeof c.keyfile) != 0) { say("where is the key file?  give -k"); return 2; }
     if (keyfile) snprintf(c.keyfile, sizeof c.keyfile, "%s", keyfile);
+    if (!strcmp(cmd, "new-key") || !strcmp(cmd, "add-key") || !strcmp(cmd, "del-key")) {
+        if (confine("stdio rpath wpath cpath flock fattr chown") != 0) return 1;
+    } else if (!strcmp(cmd, "embed") && confine("stdio rpath") != 0) return 1;
     if (!strcmp(cmd, "new-key")) return keys_new(c.keyfile, arg, server) ? 1 : 0;
     if (!strcmp(cmd, "add-key")) return keys_add(c.keyfile, arg) ? 1 : 0;
     if (!strcmp(cmd, "del-key")) return keys_del(c.keyfile, arg) ? 1 : 0;

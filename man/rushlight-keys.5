@@ -29,7 +29,7 @@ outside double quotes starts a comment.  A bad line is reported by its number on
 error grants nothing.
 .PP
 .B rushlight
-requires an existing key file to have no group or other permissions (mode 0600).  It writes the file whole, to a new
+reads at most 1 MiB of key file, and requires an existing one to have no group or other permissions (mode 0600).  It writes the file whole, to a new
 mode 0600 file renamed into place, under a lock on
 .IR KEYFILE .lock.
 To take a key away, run
