@@ -65,24 +65,6 @@ so there is nothing else to type.
 - **Small.** One program, one process per connection, no threads, no daemon framework, no configuration but the
   key file.
 
-## rushlight and stunnel
-
-| | stunnel | rushlight |
-|---|---|---|
-| protocol | TLS: the other end can be any TLS client or server (a browser, a mail client, curl) | its own: the other end must be rushlight |
-| needs | OpenSSL, and a system that can build a current one | a C99 compiler and libc |
-| who is let in | X.509 certificates, or pre-shared keys | a 256-bit shared key for each client, one line in a file |
-| ciphers | negotiated from many | one fixed set, nothing to negotiate |
-| configuration | `stunnel.conf`, many options | the command line and the key file |
-| clocks | matter for certificate dates | must agree to within 30 to 60 seconds |
-| in your own program | no: it is a program, and to build TLS in you link a TLS library | one header, about 500 lines |
-
-**Is the header better than stunnel?**  Not in general; it does a different job.  stunnel is not something you
-compile into a program, so the header's real rival is a TLS library.  The header is the better choice when both
-ends are yours and you cannot have, or do not want, that library: it is one file that a person can read in an
-evening, with no dependency and no build system.  TLS is the better choice whenever the other end is not yours,
-or you need certificates.
-
 ## How it works
 
 <p align="center"><img src="img/handshake.svg" alt="the client sends its key id, time step and a fresh public key; the server replies with its own and a tag; the client's first record proves it holds the key" width="900"></p>

@@ -1,6 +1,7 @@
 2026-12-26  David Walther
 
 	* README.md, docs/index.md: rushlight and stunnel compared.
+	* tools/mkpages.sh: the site gets the one sentence, not the section.
 
 2026-12-22  David Walther
 
