@@ -1,5 +1,5 @@
 /*
- * keys.c -- the key file: made, added to and replaced whole, never edited in place (rushlight-keys(5)).
+ * keys.c -- the key file: made, added to, deleted from and replaced whole, never edited in place (rushlight-keys(5)).
  *
  * Copyright (c) 2026 David Walther.  ISC licence: see COPYING.
  */
@@ -31,14 +31,46 @@ int keys_default_path(char *out, size_t cap)
     return n > 0 && (size_t)n < cap ? 0 : -1;
 }
 
+static int check_private(const char *path, const struct stat *st)
+{
+    if ((st->st_mode & 0077) != 0) {
+        fprintf(stderr, "rushlight: %s: accessible by others (mode %04o); run chmod 600\n",
+                path, (unsigned)(st->st_mode & 0777));
+        return -1;
+    }
+    return 0;
+}
+
 int keys_read(const char *path, struct keys_conf *c)
 {
+    struct stat st;
     keys_conf_init(c);
-    if (access(path, F_OK) != 0 && errno == ENOENT) return 0;
+    if (stat(path, &st) != 0) {
+        fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno));
+        return -1;
+    }
+    if (check_private(path, &st) != 0) return -1;
     return keys_conf_parse(path, c);
 }
 
-static void hex(const unsigned char *b, size_t n, char *out) { size_t i; for (i = 0; i < n; i++) snprintf(out + 2 * i, 3, "%02x", b[i]); }
+static int keys_read_or_empty(const char *path, struct keys_conf *c)
+{
+    struct stat st;
+    keys_conf_init(c);
+    if (stat(path, &st) != 0) {
+        if (errno == ENOENT) return 0;
+        fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno));
+        return -1;
+    }
+    if (check_private(path, &st) != 0) return -1;
+    return keys_conf_parse(path, c);
+}
+
+static void hex(const unsigned char *b, size_t n, char *out)
+{
+    size_t i;
+    for (i = 0; i < n; i++) snprintf(out + 2 * i, 3, "%02x", b[i]);
+}
 
 /* make the directories that path needs, private to the user */
 static void make_parents(const char *path)
@@ -53,24 +85,40 @@ static void make_parents(const char *path)
     }
 }
 
-/* the old text of path and then more, written to a new file beside it and renamed into place.  A file that is there keeps its owner and mode;
- * a new one is for its owner alone. */
+static int preserve_owner(int out, const struct stat *st)
+{
+    struct stat nst;
+    if (fstat(out, &nst) == 0 && nst.st_uid == st->st_uid && nst.st_gid == st->st_gid)
+        return 0;
+    if (fchown(out, st->st_uid, st->st_gid) != 0 && errno != EPERM)
+        return -1;
+    return 0;
+}
+
+/* the old text of path and then more, written to a new 0600 file beside it and renamed into place. */
 static int append_replace(const char *path, const char *more)
 {
     char tmp[PATH_CAP + 8], buf[4096], last = '\n';
     struct stat st;
     int have = stat(path, &st) == 0, in = -1, out = -1, ok = 0;
+    size_t mlen = strlen(more);
     ssize_t n;
+
+    if (have && check_private(path, &st) != 0) return -1;
     snprintf(tmp, sizeof tmp, "%s.XXXXXX", path);
     if ((out = mkstemp(tmp)) < 0) { fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno)); return -1; }
+    if (fchmod(out, 0600) != 0) goto done;
     if (have) {
         if ((in = open(path, O_RDONLY)) < 0) goto done;
-        while ((n = read(in, buf, sizeof buf)) > 0) { if (write(out, buf, (size_t)n) != n) goto done; last = buf[n - 1]; }
+        while ((n = read(in, buf, sizeof buf)) > 0) {
+            if (write(out, buf, (size_t)n) != n) goto done;
+            last = buf[n - 1];
+        }
         if (n < 0 || (last != '\n' && write(out, "\n", 1) != 1)) goto done;
-        if (fchown(out, st.st_uid, st.st_gid) != 0 && errno != EPERM) goto done;
-        if (fchmod(out, st.st_mode & 0777) != 0) goto done;
-    } else if (fchmod(out, 0600) != 0) goto done;
-    if (write(out, more, strlen(more)) != (ssize_t)strlen(more) || fsync(out) != 0) goto done;
+        if (preserve_owner(out, &st) != 0) goto done;
+    }
+    if (mlen && write(out, more, mlen) != (ssize_t)mlen) goto done;
+    if (fsync(out) != 0) goto done;
     if (close(out) != 0) { out = -1; goto done; }
     out = -1;
     if (rename(tmp, path) != 0) goto done;
@@ -99,45 +147,74 @@ static int lock_keys(const char *path)
     return fd;
 }
 
-/* server, when not NULL, is written too if the file names none */
-static int add_keys(const char *path, const struct keys_conf_key *keys, size_t nkeys, const char *server)
+static int add_keys(const char *path, const struct keys_conf_key *keys, size_t nkeys)
 {
     struct keys_conf have;
-    char line[400], idh[17], sech[65], date[32];
+    char idh[17], sech[65], date[32];
+    char *all = NULL;
+    size_t cap = 0, used = 0, i, j;
     time_t now = time(NULL);
-    size_t i, j;
+    struct tm *tm;
     int lock, rc = -1;
+
     if (strlen(path) >= PATH_CAP) { fputs("rushlight: the name of the key file is too long\n", stderr); return -1; }
+    if (nkeys == 0) return 0;
+    if (nkeys > (size_t)-1 / 512) { fputs("rushlight: out of memory\n", stderr); return -1; }
     make_parents(path);
     if ((lock = lock_keys(path)) < 0) { fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno)); return -1; }
-    if (keys_read(path, &have) != 0) { fprintf(stderr, "rushlight: %s is not a good key file; nothing was added\n", path); goto done; }
-    for (i = 0; i < nkeys; i++)
-        for (j = 0; j < have.nkeys; j++) {
-            if (!strcmp(have.keys[j].name, keys[i].name)) { fprintf(stderr, "rushlight: there is already a key named %s; delete its line in %s first\n", keys[i].name, path); goto done; }
-            if (!memcmp(have.keys[j].id, keys[i].id, 8)) { fprintf(stderr, "rushlight: that key is already in %s\n", path); goto done; }
-        }
-    strftime(date, sizeof date, "%Y-%m-%d", gmtime(&now));
+    if (keys_read_or_empty(path, &have) != 0) {
+        fprintf(stderr, "rushlight: %s is not a good key file; nothing was added\n", path);
+        goto done;
+    }
     for (i = 0; i < nkeys; i++) {
-        hex(keys[i].id, 8, idh); hex(keys[i].secret, 32, sech);
-        snprintf(line, sizeof line, "key \"%s\" %s %s  # added %s\n", keys[i].name, idh, sech, date);
-        if (append_replace(path, line) != 0) goto done;
+        for (j = 0; j < have.nkeys; j++) {
+            if (!strcmp(have.keys[j].name, keys[i].name)) {
+                fprintf(stderr, "rushlight: there is already a key named %s; remove it with del-key first\n", keys[i].name);
+                goto done;
+            }
+            if (!memcmp(have.keys[j].id, keys[i].id, 8)) {
+                fprintf(stderr, "rushlight: that key is already in %s\n", path);
+                goto done;
+            }
+        }
+        for (j = i + 1; j < nkeys; j++) {
+            if (!strcmp(keys[i].name, keys[j].name)) {
+                fprintf(stderr, "rushlight: duplicate key name %s\n", keys[i].name);
+                goto done;
+            }
+            if (!memcmp(keys[i].id, keys[j].id, 8)) {
+                fputs("rushlight: duplicate key id\n", stderr);
+                goto done;
+            }
+        }
     }
-    if (server && server[0] && !have.server[0]) {
-        snprintf(line, sizeof line, "server \"%s\"\n", server);
-        if (append_replace(path, line) != 0) goto done;
+    cap = nkeys * 512 + 1;
+    all = malloc(cap);
+    if (!all) { fputs("rushlight: out of memory\n", stderr); goto done; }
+    tm = gmtime(&now);
+    strftime(date, sizeof date, "%Y-%m-%d", tm);
+    for (i = 0; i < nkeys; i++) {
+        int n;
+        hex(keys[i].id, 8, idh);
+        hex(keys[i].secret, 32, sech);
+        if (keys[i].server[0])
+            n = snprintf(all + used, cap - used, "key \"%s\" %s %s \"%s\"  # added %s\n",
+                         keys[i].name, idh, sech, keys[i].server, date);
+        else
+            n = snprintf(all + used, cap - used, "key \"%s\" %s %s  # added %s\n",
+                         keys[i].name, idh, sech, date);
+        if (n < 0 || (size_t)n >= cap - used) { fputs("rushlight: key line too long\n", stderr); goto done; }
+        used += (size_t)n;
     }
+    if (append_replace(path, all) != 0) goto done;
     rc = 0;
 done:
-    keys_conf_free(&have); rush_wipe(line, sizeof line); rush_wipe(sech, sizeof sech);
+    if (all) { rush_wipe(all, cap); free(all); }
+    keys_conf_free(&have);
+    rush_wipe(idh, sizeof idh);
+    rush_wipe(sech, sizeof sech);
     close(lock);
     return rc;
-}
-
-/* a host and port as they may stand between the quotes of a server line */
-static int plain_server(const char *s)
-{
-    size_t n = strlen(s);
-    return n > 0 && n < 200 && strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-:[]%") == n;
 }
 
 int keys_new(const char *path, const char *name, const char *server)
@@ -145,21 +222,34 @@ int keys_new(const char *path, const char *name, const char *server)
     struct keys_conf_key k;
     char idh[17], sech[65];
     int rc = -1;
-    if (!keys_conf_good_name(name)) { fputs("rushlight: the name of a key is 1 to 64 letters, digits, dots, dashes or underscores\n", stderr); return -1; }
-    if (server && !plain_server(server)) { fputs("rushlight: -s takes HOST:PORT\n", stderr); return -1; }
+
+    if (!keys_conf_good_name(name)) {
+        fputs("rushlight: the name of a key is 1 to 64 letters, digits, dots, dashes or underscores\n", stderr);
+        return -1;
+    }
+    if (server && !keys_conf_good_server(server)) {
+        fputs("rushlight: -s takes HOST:PORT\n", stderr);
+        return -1;
+    }
     memset(&k, 0, sizeof k);
     snprintf(k.name, sizeof k.name, "%s", name);
-    if (random_fill(k.id, sizeof k.id) != 0 || random_fill(k.secret, sizeof k.secret) != 0) { fputs("rushlight: no random bytes\n", stderr); return -1; }
-    if (add_keys(path, &k, 1, NULL) != 0) goto done;
-    hex(k.id, 8, idh); hex(k.secret, 32, sech);
+    if (random_fill(k.id, sizeof k.id) != 0 || random_fill(k.secret, sizeof k.secret) != 0) {
+        fputs("rushlight: no random bytes\n", stderr);
+        return -1;
+    }
+    if (add_keys(path, &k, 1) != 0) goto done;
+    hex(k.id, 8, idh);
+    hex(k.secret, 32, sech);
     printf("# the rushlight key \"%s\": keep it secret; on the other machine:  rushlight add-key FILE\n", name);
-    printf("key \"%s\" %s %s\n", name, idh, sech);
-    if (server) printf("server \"%s\"\n", server);
+    if (server) printf("key \"%s\" %s %s \"%s\"\n", name, idh, sech, server);
+    else printf("key \"%s\" %s %s\n", name, idh, sech);
     if (fflush(stdout) != 0) { fputs("rushlight: cannot write the copy of the key\n", stderr); goto done; }
     fprintf(stderr, "rushlight: the key \"%s\" is in %s\n", name, path);
     rc = 0;
 done:
-    rush_wipe(&k, sizeof k); rush_wipe(sech, sizeof sech);
+    rush_wipe(&k, sizeof k);
+    rush_wipe(idh, sizeof idh);
+    rush_wipe(sech, sizeof sech);
     return rc;
 }
 
@@ -167,15 +257,76 @@ int keys_add(const char *path, const char *from)
 {
     struct keys_conf in;
     size_t i;
-    int rc = -1;
+    int ok, rc = -1;
+
     keys_conf_init(&in);
-    if (keys_conf_parse(strcmp(from, "-") ? from : "/dev/stdin", &in) != 0) fputs("rushlight: that is not a key file; nothing was added\n", stderr);
+    if (!strcmp(from, "-")) ok = keys_conf_parse_stream(stdin, "<stdin>", &in) == 0;
+    else ok = keys_conf_parse(from, &in) == 0;
+    if (!ok) fputs("rushlight: that is not a key file; nothing was added\n", stderr);
     else if (in.nkeys == 0) fputs("rushlight: there is no key in it\n", stderr);
-    else if (add_keys(path, in.keys, in.nkeys, in.server) == 0) {
+    else if (add_keys(path, in.keys, in.nkeys) == 0) {
         for (i = 0; i < in.nkeys; i++) printf("the key \"%s\" is in %s\n", in.keys[i].name, path);
         rc = 0;
     }
     keys_conf_free(&in);
+    return rc;
+}
+
+int keys_del(const char *path, const char *name)
+{
+    struct keys_conf have;
+    struct stat st;
+    char tmp[PATH_CAP + 8], line[KEYS_CONF_LINE_MAX], lname[65];
+    FILE *in = NULL;
+    size_t i;
+    int lock = -1, out = -1, found = 0, removed = 0, rc = -1;
+
+    if (!keys_conf_good_name(name)) {
+        fputs("rushlight: the name of a key is 1 to 64 letters, digits, dots, dashes or underscores\n", stderr);
+        return -1;
+    }
+    if (strlen(path) >= PATH_CAP) { fputs("rushlight: the name of the key file is too long\n", stderr); return -1; }
+    keys_conf_init(&have);
+    if ((lock = lock_keys(path)) < 0) { fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno)); return -1; }
+    if (stat(path, &st) != 0) { fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno)); goto done; }
+    if (keys_read(path, &have) != 0) goto done;
+    for (i = 0; i < have.nkeys; i++)
+        if (!strcmp(have.keys[i].name, name)) { found = 1; break; }
+    if (!found) {
+        fprintf(stderr, "rushlight: no key named \"%s\" in %s\n", name, path);
+        goto done;
+    }
+    if (!(in = fopen(path, "r"))) { fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno)); goto done; }
+    snprintf(tmp, sizeof tmp, "%s.XXXXXX", path);
+    if ((out = mkstemp(tmp)) < 0) { fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno)); goto done; }
+    if (fchmod(out, 0600) != 0) goto done;
+    while (fgets(line, sizeof line, in)) {
+        size_t len = strlen(line);
+        if (keys_conf_line_key_name(line, lname, sizeof lname) && !strcmp(lname, name)) {
+            removed++;
+        } else if (len && write(out, line, len) != (ssize_t)len) {
+            rush_wipe(line, sizeof line);
+            goto done;
+        }
+        rush_wipe(line, sizeof line);
+    }
+    if (ferror(in) || !removed) goto done;
+    if (preserve_owner(out, &st) != 0) goto done;
+    if (fsync(out) != 0) goto done;
+    if (close(out) != 0) { out = -1; goto done; }
+    out = -1;
+    fclose(in);
+    in = NULL;
+    if (rename(tmp, path) != 0) { fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno)); unlink(tmp); goto done; }
+    fprintf(stderr, "rushlight: removed key \"%s\" from %s\n", name, path);
+    rc = 0;
+done:
+    rush_wipe(line, sizeof line);
+    rush_wipe(lname, sizeof lname);
+    if (in) fclose(in);
+    if (out >= 0) { close(out); unlink(tmp); }
+    keys_conf_free(&have);
+    close(lock);
     return rc;
 }
 
@@ -201,12 +352,15 @@ int keys_embed(const char *path, const char *name)
         else fprintf(stderr, "rushlight: %s must hold exactly one key, or choose one with -n\n", path);
         goto done;
     }
-    if (c.server[0] && !plain_server(c.server)) { fprintf(stderr, "rushlight: %s: the server line is not HOST:PORT\n", path); goto done; }
+    if (k->server[0] && !keys_conf_good_server(k->server)) {
+        fprintf(stderr, "rushlight: %s: the server address is not HOST:PORT\n", path);
+        goto done;
+    }
     printf("/* the rushlight key \"%s\", made by rushlight embed: keep this file, and every program built with it, secret */\n", k->name);
     printf("#ifndef RUSH_EMBEDDED_KEY_H\n#define RUSH_EMBEDDED_KEY_H\n\n");
     c_bytes("rush_key_id", "8", k->id, sizeof k->id);
     c_bytes("rush_key_seed", "32", k->secret, sizeof k->secret);
-    if (c.server[0]) printf("static const char rush_key_server[] = \"%s\";\n", c.server);
+    if (k->server[0]) printf("static const char rush_key_server[] = \"%s\";\n", k->server);
     printf("\n#endif\n");
     if (fflush(stdout) != 0) { fputs("rushlight: cannot write the key\n", stderr); goto done; }
     rc = 0;

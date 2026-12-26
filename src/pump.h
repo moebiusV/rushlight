@@ -6,11 +6,10 @@
 
 #include "rushlight.h"
 
-enum { REC_DATA = 0, REC_EOF = 1, REC_PING = 2 };              /* the first byte of a record's plaintext */
-
 long long pump_now_ms(void);
+void pump_nonblock(int fd);
 
-/* read or write exactly n bytes of a blocking or non-blocking socket before the deadline; 0, or -1 */
+/* read or write exactly n bytes of a non-blocking socket before the deadline; 0, or -1 */
 int pump_read_by(int fd, unsigned char *b, size_t n, long long deadline);
 int pump_write_by(int fd, const unsigned char *b, size_t n, long long deadline);
 

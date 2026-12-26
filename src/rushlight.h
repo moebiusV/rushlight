@@ -4,9 +4,12 @@
  * Copyright (c) 2026 David Walther.  ISC licence: see COPYING.
  *
  * SHA-256, HMAC and HKDF (RFC 6234, 2104, 5869), ChaCha20-Poly1305 (RFC 8439), X25519 (RFC 7748), the handshake and the records, for two ends
- * that hold the same 32-byte seed.  It does no input or output and reads no clock and no random source: the caller gives it the time and 32
- * random bytes, so the same code runs on every system and the tests are repeatable.  It compiles as C99 and as C17, old compilers included.
+ * that hold the same 32-byte seed.  It does no input or output and reads no clock and no random source: the caller gives it 32 random bytes,
+ * so the same code runs on every system and the tests are repeatable.  It compiles as C99 and as C17, old compilers included.
  * The protocol is in rushlight-protocol(7).
+ *
+ * By default every function is static inline (single-header, nothing to link).
+ * For multi-file programs, define RUSH_DECL in headers/callers and RUSH_IMPL in exactly one .c file.
  */
 #ifndef RUSH_H
 #define RUSH_H
@@ -15,43 +18,80 @@
 #include <stdint.h>
 #include <string.h>
 
+#if defined(RUSH_DECL) && !defined(RUSH_IMPL)
+#define RUSH_API extern
+#define RUSH_INTERNAL static inline
+#define RUSH_DECL_ONLY 1
+#elif defined(RUSH_IMPL)
+#define RUSH_API
+#define RUSH_INTERNAL static
+#define RUSH_DECL_ONLY 0
+#else
+#define RUSH_API static inline
+#define RUSH_INTERNAL static inline
+#define RUSH_DECL_ONLY 0
+#endif
+
 enum {
     RUSH_KEY = 32, RUSH_ID = 8, RUSH_TAG = 16,
-    RUSH_HELLO = 4 + 1 + RUSH_ID + 8 + 32,            /* the client's hello */
-    RUSH_REPLY = 8 + 32 + RUSH_TAG,                   /* the server's reply */
-    RUSH_LEN = 4,                                      /* the length in front of a record */
-    RUSH_MAX_DATA = 16384,                              /* the most data in one record */
-    RUSH_MAX_RECORD = RUSH_MAX_DATA + 1,                /* and its type byte in front */
-    RUSH_STEP_S = 30, RUSH_SKEW = 1,                  /* the TOTP step, and how many steps off a client's clock may be */
-    RUSH_VERSION = 1
+    RUSH_HELLO = 4 + 1 + RUSH_ID + 32,                /* the client's hello */
+    RUSH_REPLY = 32 + RUSH_TAG,                       /* the server's reply */
+    RUSH_LEN = 4,                                     /* the length in front of a record */
+    RUSH_MAX_DATA = 16384,                            /* the most data in one record */
+    RUSH_MAX_RECORD = RUSH_MAX_DATA + 1,              /* and its type byte in front */
+    RUSH_REC_DATA = 0, RUSH_REC_EOF = 1, RUSH_REC_PING = 2,
+    RUSH_VERSION = 2
 };
+
+typedef struct { uint8_t key[32]; uint64_t n; } RushDir;              /* one direction: its key and the next record's number */
+typedef struct { RushDir send, recv; } RushSession;
+
+typedef struct {                                                       /* what the client keeps between its hello and the reply */
+    uint8_t seed[32], secret[32], hello[RUSH_HELLO];
+} RushClient;
 
 /* overwrite a secret so that the compiler cannot drop the writes */
 static inline void rush_wipe(void *p, size_t n) { volatile uint8_t *v = (volatile uint8_t *)p; while (n--) *v++ = 0; }
 
+/* wipe both directions of a session */
+static inline void rush_session_wipe(RushSession *s) { rush_wipe(s, sizeof *s); }
+
+#if RUSH_DECL_ONLY
+
+RUSH_API void rush_client_hello(RushClient *c, const uint8_t id[RUSH_ID], const uint8_t seed[32],
+                                const uint8_t random[32], uint8_t hello[RUSH_HELLO]);
+RUSH_API int  rush_client_finish(RushClient *c, const uint8_t reply[RUSH_REPLY], RushSession *s);
+RUSH_API int  rush_hello_id(const uint8_t hello[RUSH_HELLO], uint8_t id[RUSH_ID]);
+RUSH_API int  rush_server(const uint8_t hello[RUSH_HELLO], const uint8_t seed[32],
+                          const uint8_t random[32], uint8_t reply[RUSH_REPLY], RushSession *s);
+RUSH_API int  rush_seal(RushDir *d, uint8_t *rec, size_t n);
+RUSH_API long rush_record_len(const uint8_t len[RUSH_LEN]);
+RUSH_API int  rush_open(RushDir *d, uint8_t *rec, size_t n);
+
+#else /* !RUSH_DECL_ONLY */
+
 /* 1 if equal, in a time that does not depend on where they differ */
-static inline int rush_equal(const uint8_t *a, const uint8_t *b, size_t n)
+RUSH_INTERNAL int rush_equal(const uint8_t *a, const uint8_t *b, size_t n)
 {
     unsigned d = 0;
     for (size_t i = 0; i < n; i++) d |= (unsigned)(a[i] ^ b[i]);
     return d == 0;
 }
 
-static inline uint32_t rush_le32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
-static inline void rush_put_le32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
-static inline void rush_put_le64(uint8_t *p, uint64_t v) { rush_put_le32(p, (uint32_t)v); rush_put_le32(p + 4, (uint32_t)(v >> 32)); }
-static inline uint32_t rush_be32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3]; }
-static inline void rush_put_be32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
-static inline uint64_t rush_be64(const uint8_t *p) { return ((uint64_t)rush_be32(p) << 32) | rush_be32(p + 4); }
-static inline void rush_put_be64(uint8_t *p, uint64_t v) { rush_put_be32(p, (uint32_t)(v >> 32)); rush_put_be32(p + 4, (uint32_t)v); }
+RUSH_INTERNAL uint32_t rush_le32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+RUSH_INTERNAL void rush_put_le32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
+RUSH_INTERNAL void rush_put_le64(uint8_t *p, uint64_t v) { rush_put_le32(p, (uint32_t)v); rush_put_le32(p + 4, (uint32_t)(v >> 32)); }
+RUSH_INTERNAL uint32_t rush_be32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3]; }
+RUSH_INTERNAL void rush_put_be32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
+RUSH_INTERNAL void rush_put_be64(uint8_t *p, uint64_t v) { rush_put_be32(p, (uint32_t)(v >> 32)); rush_put_be32(p + 4, (uint32_t)v); }
 
 /* ------------------------------------------------------------------ SHA-256, HMAC, HKDF */
 
 typedef struct { uint32_t h[8]; uint64_t n; uint8_t buf[64]; size_t fill; } RushSha;
 
-static inline uint32_t rush_ror(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
+RUSH_INTERNAL uint32_t rush_ror(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
 
-static inline void rush_sha_block(uint32_t h[8], const uint8_t *p)
+RUSH_INTERNAL void rush_sha_block(uint32_t h[8], const uint8_t *p)
 {
     static const uint32_t k[64] = {
         0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
@@ -71,15 +111,16 @@ static inline void rush_sha_block(uint32_t h[8], const uint8_t *p)
         v[7] = v[6]; v[6] = v[5]; v[5] = v[4]; v[4] = v[3] + t1; v[3] = v[2]; v[2] = v[1]; v[1] = v[0]; v[0] = t1 + t2;
     }
     for (int i = 0; i < 8; i++) h[i] += v[i];
+    rush_wipe(w, sizeof w); rush_wipe(v, sizeof v);
 }
 
-static inline void rush_sha_init(RushSha *s)
+RUSH_INTERNAL void rush_sha_init(RushSha *s)
 {
     static const uint32_t h0[8] = { 0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19 };
     memcpy(s->h, h0, sizeof h0); s->n = 0; s->fill = 0;
 }
 
-static inline void rush_sha_update(RushSha *s, const void *data, size_t len)
+RUSH_INTERNAL void rush_sha_update(RushSha *s, const void *data, size_t len)
 {
     const uint8_t *p = (const uint8_t *)data;
     s->n += len;
@@ -90,7 +131,7 @@ static inline void rush_sha_update(RushSha *s, const void *data, size_t len)
     }
 }
 
-static inline void rush_sha_final(RushSha *s, uint8_t out[32])
+RUSH_INTERNAL void rush_sha_final(RushSha *s, uint8_t out[32])
 {
     uint64_t bits = s->n * 8;
     uint8_t pad[72] = { 0x80 };
@@ -101,10 +142,10 @@ static inline void rush_sha_final(RushSha *s, uint8_t out[32])
     rush_wipe(s, sizeof *s);
 }
 
-static inline void rush_sha256(const void *data, size_t len, uint8_t out[32]) { RushSha s; rush_sha_init(&s); rush_sha_update(&s, data, len); rush_sha_final(&s, out); }
+RUSH_INTERNAL void rush_sha256(const void *data, size_t len, uint8_t out[32]) { RushSha s; rush_sha_init(&s); rush_sha_update(&s, data, len); rush_sha_final(&s, out); }
 
 /* HMAC-SHA256 of the two pieces m1 and m2 (either may be empty) */
-static inline void rush_hmac(const uint8_t *key, size_t klen, const void *m1, size_t n1, const void *m2, size_t n2, uint8_t out[32])
+RUSH_INTERNAL void rush_hmac(const uint8_t *key, size_t klen, const void *m1, size_t n1, const void *m2, size_t n2, uint8_t out[32])
 {
     uint8_t k[64] = { 0 }, pad[64], inner[32];
     RushSha s;
@@ -116,13 +157,13 @@ static inline void rush_hmac(const uint8_t *key, size_t klen, const void *m1, si
     rush_wipe(k, sizeof k); rush_wipe(pad, sizeof pad); rush_wipe(inner, sizeof inner);
 }
 
-static inline void rush_hkdf_extract(const uint8_t *salt, size_t slen, const uint8_t *ikm, size_t ilen, uint8_t prk[32])
+RUSH_INTERNAL void rush_hkdf_extract(const uint8_t *salt, size_t slen, const uint8_t *ikm, size_t ilen, uint8_t prk[32])
 {
     rush_hmac(salt, slen, ikm, ilen, NULL, 0, prk);
 }
 
 /* HKDF-Expand with SHA-256; n at most 255 * 32, info at most 128 bytes */
-static inline int rush_hkdf_expand(const uint8_t prk[32], const void *info, size_t ilen, uint8_t *out, size_t n)
+RUSH_INTERNAL int rush_hkdf_expand(const uint8_t prk[32], const void *info, size_t ilen, uint8_t *out, size_t n)
 {
     uint8_t t[32], msg[129];
     size_t tl = 0;
@@ -135,21 +176,21 @@ static inline int rush_hkdf_expand(const uint8_t prk[32], const void *info, size
         tl = 32;
         memcpy(out, t, take); out += take; n -= take;
     }
-    rush_wipe(t, sizeof t);
+    rush_wipe(t, sizeof t); rush_wipe(msg, sizeof msg);
     return 0;
 }
 
 /* ------------------------------------------------------------------ ChaCha20 (RFC 8439): the keyed XOR pad */
 
-static inline uint32_t rush_rol(uint32_t x, int n) { return (x << n) | (x >> (32 - n)); }
+RUSH_INTERNAL uint32_t rush_rol(uint32_t x, int n) { return (x << n) | (x >> (32 - n)); }
 
-static inline void rush_quarter(uint32_t *x, int a, int b, int c, int d)
+RUSH_INTERNAL void rush_quarter(uint32_t *x, int a, int b, int c, int d)
 {
     x[a] += x[b]; x[d] = rush_rol(x[d] ^ x[a], 16); x[c] += x[d]; x[b] = rush_rol(x[b] ^ x[c], 12);
     x[a] += x[b]; x[d] = rush_rol(x[d] ^ x[a], 8);  x[c] += x[d]; x[b] = rush_rol(x[b] ^ x[c], 7);
 }
 
-static inline void rush_chacha_block(const uint8_t key[32], uint32_t counter, const uint8_t nonce[12], uint8_t out[64])
+RUSH_INTERNAL void rush_chacha_block(const uint8_t key[32], uint32_t counter, const uint8_t nonce[12], uint8_t out[64])
 {
     uint32_t in[16], x[16];
     in[0] = 0x61707865; in[1] = 0x3320646e; in[2] = 0x79622d32; in[3] = 0x6b206574;
@@ -165,7 +206,7 @@ static inline void rush_chacha_block(const uint8_t key[32], uint32_t counter, co
     rush_wipe(in, sizeof in); rush_wipe(x, sizeof x);
 }
 
-static inline void rush_chacha_xor(const uint8_t key[32], uint32_t counter, const uint8_t nonce[12], uint8_t *data, size_t n)
+RUSH_INTERNAL void rush_chacha_xor(const uint8_t key[32], uint32_t counter, const uint8_t nonce[12], uint8_t *data, size_t n)
 {
     uint8_t block[64];
     while (n) {
@@ -181,7 +222,7 @@ static inline void rush_chacha_xor(const uint8_t key[32], uint32_t counter, cons
 
 typedef struct { uint32_t r[5], h[5], pad[4]; uint8_t buf[16]; size_t fill; } RushPoly;
 
-static inline void rush_poly_init(RushPoly *p, const uint8_t key[32])
+RUSH_INTERNAL void rush_poly_init(RushPoly *p, const uint8_t key[32])
 {
     p->r[0] = rush_le32(key) & 0x3ffffff;
     p->r[1] = (rush_le32(key + 3) >> 2) & 0x3ffff03;
@@ -193,7 +234,7 @@ static inline void rush_poly_init(RushPoly *p, const uint8_t key[32])
     p->fill = 0;
 }
 
-static inline void rush_poly_block(RushPoly *p, const uint8_t m[16], uint32_t hibit)
+RUSH_INTERNAL void rush_poly_block(RushPoly *p, const uint8_t m[16], uint32_t hibit)
 {
     const uint32_t r0 = p->r[0], r1 = p->r[1], r2 = p->r[2], r3 = p->r[3], r4 = p->r[4], s1 = r1 * 5, s2 = r2 * 5, s3 = r3 * 5, s4 = r4 * 5;
     uint32_t h0 = p->h[0], h1 = p->h[1], h2 = p->h[2], h3 = p->h[3], h4 = p->h[4], c;
@@ -216,7 +257,7 @@ static inline void rush_poly_block(RushPoly *p, const uint8_t m[16], uint32_t hi
     p->h[0] = h0; p->h[1] = h1; p->h[2] = h2; p->h[3] = h3; p->h[4] = h4;
 }
 
-static inline void rush_poly_update(RushPoly *p, const uint8_t *m, size_t n)
+RUSH_INTERNAL void rush_poly_update(RushPoly *p, const uint8_t *m, size_t n)
 {
     while (n) {
         size_t take = 16 - p->fill; if (take > n) take = n;
@@ -225,7 +266,7 @@ static inline void rush_poly_update(RushPoly *p, const uint8_t *m, size_t n)
     }
 }
 
-static inline void rush_poly_final(RushPoly *p, uint8_t tag[16])
+RUSH_INTERNAL void rush_poly_final(RushPoly *p, uint8_t tag[16])
 {
     if (p->fill) {
         p->buf[p->fill] = 1;
@@ -258,7 +299,7 @@ static inline void rush_poly_final(RushPoly *p, uint8_t tag[16])
 
 /* ------------------------------------------------------------------ ChaCha20-Poly1305, the AEAD */
 
-static inline void rush_tag(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad, size_t an, const uint8_t *ct, size_t n, uint8_t tag[16])
+RUSH_INTERNAL void rush_tag(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad, size_t an, const uint8_t *ct, size_t n, uint8_t tag[16])
 {
     static const uint8_t zero[16] = { 0 };
     uint8_t block[64], lens[16];
@@ -276,18 +317,21 @@ static inline void rush_tag(const uint8_t key[32], const uint8_t nonce[12], cons
 }
 
 /* encrypt data in place and give its tag */
-static inline void rush_aead_seal(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad, size_t an, uint8_t *data, size_t n, uint8_t tag[16])
+RUSH_INTERNAL void rush_aead_seal(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad, size_t an, uint8_t *data, size_t n, uint8_t tag[16])
 {
     rush_chacha_xor(key, 1, nonce, data, n);
     rush_tag(key, nonce, aad, an, data, n, tag);
 }
 
 /* check the tag, then decrypt in place; 0, or -1 with the data untouched */
-static inline int rush_aead_open(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad, size_t an, uint8_t *data, size_t n, const uint8_t tag[16])
+RUSH_INTERNAL int rush_aead_open(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad, size_t an, uint8_t *data, size_t n, const uint8_t tag[16])
 {
     uint8_t want[16];
+    int ok;
     rush_tag(key, nonce, aad, an, data, n, want);
-    if (!rush_equal(want, tag, 16)) return -1;
+    ok = rush_equal(want, tag, 16);
+    rush_wipe(want, sizeof want);
+    if (!ok) return -1;
     rush_chacha_xor(key, 1, nonce, data, n);
     return 0;
 }
@@ -296,7 +340,7 @@ static inline int rush_aead_open(const uint8_t key[32], const uint8_t nonce[12],
 
 typedef int64_t RushFe[16];
 
-static inline void rush_fe_carry(RushFe o)
+RUSH_INTERNAL void rush_fe_carry(RushFe o)
 {
     for (int i = 0; i < 16; i++) {
         o[i] += (int64_t)1 << 16;
@@ -306,25 +350,26 @@ static inline void rush_fe_carry(RushFe o)
     }
 }
 
-static inline void rush_fe_swap(RushFe p, RushFe q, int b)
+RUSH_INTERNAL void rush_fe_swap(RushFe p, RushFe q, int b)
 {
     int64_t c = ~((int64_t)b - 1);
     for (int i = 0; i < 16; i++) { int64_t t = c & (p[i] ^ q[i]); p[i] ^= t; q[i] ^= t; }
 }
 
-static inline void rush_fe_add(RushFe o, const RushFe a, const RushFe b) { for (int i = 0; i < 16; i++) o[i] = a[i] + b[i]; }
-static inline void rush_fe_sub(RushFe o, const RushFe a, const RushFe b) { for (int i = 0; i < 16; i++) o[i] = a[i] - b[i]; }
+RUSH_INTERNAL void rush_fe_add(RushFe o, const RushFe a, const RushFe b) { for (int i = 0; i < 16; i++) o[i] = a[i] + b[i]; }
+RUSH_INTERNAL void rush_fe_sub(RushFe o, const RushFe a, const RushFe b) { for (int i = 0; i < 16; i++) o[i] = a[i] - b[i]; }
 
-static inline void rush_fe_mul(RushFe o, const RushFe a, const RushFe b)
+RUSH_INTERNAL void rush_fe_mul(RushFe o, const RushFe a, const RushFe b)
 {
     int64_t t[31] = { 0 };
     for (int i = 0; i < 16; i++) for (int j = 0; j < 16; j++) t[i + j] += a[i] * b[j];
     for (int i = 0; i < 15; i++) t[i] += 38 * t[i + 16];
     for (int i = 0; i < 16; i++) o[i] = t[i];
     rush_fe_carry(o); rush_fe_carry(o);
+    rush_wipe(t, sizeof t);
 }
 
-static inline void rush_fe_pack(uint8_t out[32], const RushFe n)
+RUSH_INTERNAL void rush_fe_pack(uint8_t out[32], const RushFe n)
 {
     RushFe t, m;
     memcpy(t, n, sizeof t);
@@ -338,10 +383,11 @@ static inline void rush_fe_pack(uint8_t out[32], const RushFe n)
         rush_fe_swap(t, m, 1 - b);
     }
     for (int i = 0; i < 16; i++) { out[2 * i] = (uint8_t)t[i]; out[2 * i + 1] = (uint8_t)(t[i] >> 8); }
+    rush_wipe(t, sizeof t); rush_wipe(m, sizeof m);
 }
 
 /* out = scalar * point */
-static inline void rush_x25519(uint8_t out[32], const uint8_t scalar[32], const uint8_t point[32])
+RUSH_INTERNAL void rush_x25519(uint8_t out[32], const uint8_t scalar[32], const uint8_t point[32])
 {
     static const RushFe a24 = { 0xdb41, 1 };
     uint8_t z[32];
@@ -367,9 +413,11 @@ static inline void rush_x25519(uint8_t out[32], const uint8_t scalar[32], const 
     rush_fe_mul(a, a, e);
     rush_fe_pack(out, a);
     rush_wipe(z, sizeof z);
+    rush_wipe(x, sizeof x); rush_wipe(a, sizeof a); rush_wipe(b, sizeof b);
+    rush_wipe(c, sizeof c); rush_wipe(d, sizeof d); rush_wipe(e, sizeof e); rush_wipe(f, sizeof f);
 }
 
-static inline void rush_x25519_base(uint8_t out[32], const uint8_t scalar[32])
+RUSH_INTERNAL void rush_x25519_base(uint8_t out[32], const uint8_t scalar[32])
 {
     static const uint8_t nine[32] = { 9 };
     rush_x25519(out, scalar, nine);
@@ -377,81 +425,62 @@ static inline void rush_x25519_base(uint8_t out[32], const uint8_t scalar[32])
 
 /* ------------------------------------------------------------------ the handshake */
 
-typedef struct { uint8_t key[32]; uint64_t n; } RushDir;              /* one direction: its key and the next record's number */
-typedef struct { RushDir send, recv; } RushSession;
-
-typedef struct {                                                       /* what the client keeps between its hello and the reply */
-    uint8_t seed[32], secret[32], hello[RUSH_HELLO];
-    uint64_t step;
-} RushClient;
-
-static inline uint64_t rush_step(uint64_t unix_s) { return unix_s / RUSH_STEP_S; }
-
-static inline void rush_totp(const uint8_t seed[32], uint64_t step, uint8_t tk[32])
-{
-    static const char label[] = "rushlight v1 totp";
-    uint8_t s[8];
-    rush_put_be64(s, step);
-    rush_hmac(seed, 32, label, sizeof label - 1, s, 8, tk);
-}
-
-/* the two keys of a session; clear is everything sent in the clear.  -1 if the other end's public key gives an all-zero shared secret */
-static inline int rush_keys(const uint8_t seed[32], uint64_t step, const uint8_t secret[32], const uint8_t peer[32],
-                             const uint8_t *hello, const uint8_t *reply_head, uint8_t c2s[32], uint8_t s2c[32])
+/* the two keys of a session; hello and reply_head (e_s) are everything sent in the clear.  -1 if the other end's public key gives an all-zero shared secret */
+RUSH_INTERNAL int rush_keys(const uint8_t seed[32], const uint8_t secret[32], const uint8_t peer[32],
+                            const uint8_t *hello, const uint8_t *reply_head, uint8_t c2s[32], uint8_t s2c[32])
 {
     static const uint8_t zero[32] = { 0 };
     static const char label[] = "rushlight v1";
-    uint8_t dh[32], tk[32], prk[32], info[sizeof label - 1 + 32], okm[64];
+    uint8_t dh[32], prk[32], info[sizeof label - 1 + 32], okm[64];
     RushSha s;
+    int rc = -1;
     rush_x25519(dh, secret, peer);
-    if (rush_equal(dh, zero, 32)) return -1;
-    rush_totp(seed, step, tk);
-    rush_hkdf_extract(tk, 32, dh, 32, prk);
+    if (rush_equal(dh, zero, 32)) goto done;
+    rush_hkdf_extract(seed, 32, dh, 32, prk);
     memcpy(info, label, sizeof label - 1);
-    rush_sha_init(&s); rush_sha_update(&s, hello, RUSH_HELLO); rush_sha_update(&s, reply_head, 8 + 32); rush_sha_final(&s, info + sizeof label - 1);
-    rush_hkdf_expand(prk, info, sizeof info, okm, 64);
+    rush_sha_init(&s); rush_sha_update(&s, hello, RUSH_HELLO); rush_sha_update(&s, reply_head, 32); rush_sha_final(&s, info + sizeof label - 1);
+    if (rush_hkdf_expand(prk, info, sizeof info, okm, 64) != 0) goto done;
     memcpy(c2s, okm, 32); memcpy(s2c, okm + 32, 32);
-    rush_wipe(dh, sizeof dh); rush_wipe(tk, sizeof tk); rush_wipe(prk, sizeof prk); rush_wipe(okm, sizeof okm);
-    return 0;
+    rc = 0;
+done:
+    rush_wipe(dh, sizeof dh); rush_wipe(prk, sizeof prk); rush_wipe(info, sizeof info); rush_wipe(okm, sizeof okm);
+    return rc;
 }
 
-static inline void rush_nonce(uint64_t n, uint8_t nonce[12]) { memset(nonce, 0, 4); rush_put_le64(nonce + 4, n); }
+RUSH_INTERNAL void rush_nonce(uint64_t n, uint8_t nonce[12]) { memset(nonce, 0, 4); rush_put_le64(nonce + 4, n); }
 
 /* make the hello; random is 32 bytes from the system's random source, used for this connection only */
-static inline void rush_client_hello(RushClient *c, const uint8_t id[RUSH_ID], const uint8_t seed[32], uint64_t unix_s,
-                                      const uint8_t random[32], uint8_t hello[RUSH_HELLO])
+RUSH_API void rush_client_hello(RushClient *c, const uint8_t id[RUSH_ID], const uint8_t seed[32],
+                                const uint8_t random[32], uint8_t hello[RUSH_HELLO])
 {
     memcpy(c->seed, seed, 32); memcpy(c->secret, random, 32);
-    c->step = rush_step(unix_s);
     memcpy(hello, "RUSH", 4); hello[4] = RUSH_VERSION;
     memcpy(hello + 5, id, RUSH_ID);
-    rush_put_be64(hello + 5 + RUSH_ID, c->step);
-    rush_x25519_base(hello + 5 + RUSH_ID + 8, random);
+    rush_x25519_base(hello + 5 + RUSH_ID, random);
     memcpy(c->hello, hello, RUSH_HELLO);
 }
 
-/* The server's reply proves that it holds the seed.  0: the session is ready.  -1: not our server (or the wrong key).  1: our server, but the two
- * clocks are too far apart and it will close; either way *clock_off_s (if not NULL, set when the result is 0 or 1) is server's time less ours.
- * The client's state is wiped. */
-static inline int rush_client_finish(RushClient *c, const uint8_t reply[RUSH_REPLY], RushSession *s, long long *clock_off_s)
+/* The server's reply proves that it holds the seed.  0: the session is ready.  -1: not our server (or the wrong key), with *s wiped.
+ * The client's state is always wiped. */
+RUSH_API int rush_client_finish(RushClient *c, const uint8_t reply[RUSH_REPLY], RushSession *s)
 {
     uint8_t c2s[32], s2c[32], nonce[12];
     int rc = -1;
     rush_nonce(0, nonce);
-    if (rush_keys(c->seed, c->step, c->secret, reply + 8, c->hello, reply, c2s, s2c) == 0 &&
-        rush_aead_open(s2c, nonce, NULL, 0, NULL, 0, reply + 8 + 32) == 0) {
-        long long off = (long long)(rush_be64(reply) - c->step);
+    if (rush_keys(c->seed, c->secret, reply, c->hello, reply, c2s, s2c) == 0 &&
+        rush_aead_open(s2c, nonce, NULL, 0, NULL, 0, reply + 32) == 0) {
         memcpy(s->send.key, c2s, 32); s->send.n = 0;
         memcpy(s->recv.key, s2c, 32); s->recv.n = 1;                   /* record 0 was the server's proof */
-        if (clock_off_s) *clock_off_s = off * RUSH_STEP_S;
-        rc = off > RUSH_SKEW || off < -RUSH_SKEW;
+        rc = 0;
+    } else {
+        rush_wipe(s, sizeof *s);
     }
     rush_wipe(c2s, sizeof c2s); rush_wipe(s2c, sizeof s2c); rush_wipe(c, sizeof *c);
     return rc;
 }
 
 /* the key id of a hello, or -1 if it is not one */
-static inline int rush_hello_id(const uint8_t hello[RUSH_HELLO], uint8_t id[RUSH_ID])
+RUSH_API int rush_hello_id(const uint8_t hello[RUSH_HELLO], uint8_t id[RUSH_ID])
 {
     if (memcmp(hello, "RUSH", 4) != 0 || hello[4] != RUSH_VERSION) return -1;
     memcpy(id, hello + 5, RUSH_ID);
@@ -459,52 +488,55 @@ static inline int rush_hello_id(const uint8_t hello[RUSH_HELLO], uint8_t id[RUSH
 }
 
 /* The server's side.  seed is that of the hello's key id (for an id that is not known, give random bytes: the reply then looks like any other).
- * 0: send the reply; the session is ready, and the client is not proven until its first record opens.  1: send the reply and close, the client's
- * clock is off.  -1: close without a reply. */
-static inline int rush_server(const uint8_t hello[RUSH_HELLO], const uint8_t seed[32], uint64_t unix_s, const uint8_t random[32],
-                               uint8_t reply[RUSH_REPLY], RushSession *s)
+ * 0: send the reply; the session is ready, and the client is not proven until its first record opens.  -1: close without a reply, with *s wiped. */
+RUSH_API int rush_server(const uint8_t hello[RUSH_HELLO], const uint8_t seed[32], const uint8_t random[32],
+                         uint8_t reply[RUSH_REPLY], RushSession *s)
 {
     uint8_t id[RUSH_ID], c2s[32], s2c[32], nonce[12];
-    uint64_t theirs, ours = rush_step(unix_s);
-    if (rush_hello_id(hello, id) != 0) return -1;
-    theirs = rush_be64(hello + 5 + RUSH_ID);
-    rush_put_be64(reply, ours);
-    rush_x25519_base(reply + 8, random);
-    if (rush_keys(seed, theirs, random, hello + 5 + RUSH_ID + 8, hello, reply, c2s, s2c) != 0) return -1;
+    if (rush_hello_id(hello, id) != 0) { rush_wipe(s, sizeof *s); return -1; }
+    rush_x25519_base(reply, random);
+    if (rush_keys(seed, random, hello + 5 + RUSH_ID, hello, reply, c2s, s2c) != 0) { rush_wipe(s, sizeof *s); return -1; }
     rush_nonce(0, nonce);
-    rush_aead_seal(s2c, nonce, NULL, 0, NULL, 0, reply + 8 + 32);
+    rush_aead_seal(s2c, nonce, NULL, 0, NULL, 0, reply + 32);
     memcpy(s->send.key, s2c, 32); s->send.n = 1;
     memcpy(s->recv.key, c2s, 32); s->recv.n = 0;
     rush_wipe(c2s, sizeof c2s); rush_wipe(s2c, sizeof s2c);
-    return (theirs > ours ? theirs - ours : ours - theirs) > RUSH_SKEW;
+    return 0;
 }
 
 /* ------------------------------------------------------------------ the records */
 
-/* rec is RUSH_LEN bytes of room, the n bytes of plaintext, RUSH_TAG bytes of room; it becomes the record to send.  n at most RUSH_MAX_RECORD */
-static inline void rush_seal(RushDir *d, uint8_t *rec, size_t n)
+/* rec is RUSH_LEN bytes of room, the n bytes of plaintext, RUSH_TAG bytes of room; it becomes the record to send.
+ * 0, or -1 if n exceeds RUSH_MAX_RECORD or the record counter is exhausted (leaving d and rec untouched). */
+RUSH_API int rush_seal(RushDir *d, uint8_t *rec, size_t n)
 {
     uint8_t nonce[12];
+    if (n > (size_t)RUSH_MAX_RECORD || d->n == UINT64_MAX) return -1;
     rush_put_be32(rec, (uint32_t)n);
     rush_nonce(d->n++, nonce);
     rush_aead_seal(d->key, nonce, rec, RUSH_LEN, rec + RUSH_LEN, n, rec + RUSH_LEN + n);
+    return 0;
 }
 
 /* the length of the plaintext of the record that starts with these bytes, or -1 if it is too long to be one */
-static inline long rush_record_len(const uint8_t len[RUSH_LEN])
+RUSH_API long rush_record_len(const uint8_t len[RUSH_LEN])
 {
     uint32_t n = rush_be32(len);
     return n > (uint32_t)RUSH_MAX_RECORD ? -1L : (long)n;
 }
 
-/* open a whole record in place: the plaintext is at rec + RUSH_LEN.  0, or -1 (changed, out of order, repeated, another session): close */
-static inline int rush_open(RushDir *d, uint8_t *rec, size_t n)
+/* open a whole record in place: the plaintext is at rec + RUSH_LEN.
+ * 0, or -1 (too long, counter exhausted, changed, out of order, repeated, another session): close */
+RUSH_API int rush_open(RushDir *d, uint8_t *rec, size_t n)
 {
     uint8_t nonce[12];
+    if (n > (size_t)RUSH_MAX_RECORD || d->n == UINT64_MAX) return -1;
     rush_nonce(d->n, nonce);
     if (rush_aead_open(d->key, nonce, rec, RUSH_LEN, rec + RUSH_LEN, n, rec + RUSH_LEN + n) != 0) return -1;
     d->n++;
     return 0;
 }
+
+#endif /* !RUSH_DECL_ONLY */
 
 #endif /* RUSH_H */

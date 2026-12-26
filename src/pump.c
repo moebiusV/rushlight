@@ -43,7 +43,7 @@ int pump_read_by(int fd, unsigned char *b, size_t n, long long deadline)
         ssize_t k;
         if (wait_for(fd, POLLIN, deadline) != 0) return -1;
         k = read(fd, b, n);
-        if (k < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        if (k < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
         if (k <= 0) return -1;
         b += k; n -= (size_t)k;
     }
@@ -56,20 +56,24 @@ int pump_write_by(int fd, const unsigned char *b, size_t n, long long deadline)
         ssize_t k;
         if (wait_for(fd, POLLOUT, deadline) != 0) return -1;
         k = write(fd, b, n);
-        if (k < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        if (k < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
         if (k <= 0) return -1;
         b += k; n -= (size_t)k;
     }
     return 0;
 }
 
-static void nonblock(int fd) { int f = fcntl(fd, F_GETFL, 0); if (f >= 0) fcntl(fd, F_SETFL, f | O_NONBLOCK); }
+void pump_nonblock(int fd)
+{
+    int f = fcntl(fd, F_GETFL, 0);
+    if (f >= 0) fcntl(fd, F_SETFL, f | O_NONBLOCK);
+}
 
-/* seal the record whose type and data already stand in buf; its length on the wire */
+/* seal the record whose type and data already stand in buf; its length on the wire, or 0 on error */
 static size_t seal(RushSession *s, unsigned char *buf, int type, size_t data)
 {
     buf[RUSH_LEN] = (unsigned char)type;
-    rush_seal(&s->send, buf, data + 1);
+    if (rush_seal(&s->send, buf, data + 1) != 0) return 0;
     return RUSH_LEN + data + 1 + RUSH_TAG;
 }
 
@@ -83,15 +87,21 @@ int pump(int plain, int wire, RushSession *s, int (*allowed)(void *), void *arg)
     int local_eof = 0, eof_sent = 0, remote_eof = 0, plain_shut = 0, rc = -1;
     long long now = pump_now_ms(), last_tx = now, last_rx = now, last_check = now;
 
-    nonblock(plain); nonblock(wire);
+    pump_nonblock(plain); pump_nonblock(wire);
     for (;;) {
         struct pollfd p[2];
         ssize_t k;
         now = pump_now_ms();
         if (outoff == outn) {
             outoff = outn = 0;
-            if (local_eof && !eof_sent) { outn = seal(s, out, REC_EOF, 0); eof_sent = 1; }
-            else if (now - last_tx >= PING_MS) outn = seal(s, out, REC_PING, 0);
+            if (local_eof && !eof_sent) {
+                outn = seal(s, out, RUSH_REC_EOF, 0);
+                if (!outn) goto done;
+                eof_sent = 1;
+            } else if (now - last_tx >= PING_MS) {
+                outn = seal(s, out, RUSH_REC_PING, 0);
+                if (!outn) goto done;
+            }
             if (outn) last_tx = now;
         }
         if (remote_eof && !pleft && !plain_shut) { shutdown(plain, SHUT_WR); plain_shut = 1; }
@@ -111,24 +121,27 @@ int pump(int plain, int wire, RushSession *s, int (*allowed)(void *), void *arg)
 
         if ((p[0].events & POLLIN) && (p[0].revents & (POLLIN | POLLHUP | POLLERR))) {
             k = read(plain, out + RUSH_LEN + 1, RUSH_MAX_DATA);
-            if (k > 0) { outn = seal(s, out, REC_DATA, (size_t)k); outoff = 0; last_tx = pump_now_ms(); }
-            else if (k == 0) local_eof = 1;
-            else if (errno != EAGAIN && errno != EINTR) goto done;
+            if (k > 0) {
+                outn = seal(s, out, RUSH_REC_DATA, (size_t)k);
+                if (!outn) goto done;
+                outoff = 0; last_tx = pump_now_ms();
+            } else if (k == 0) local_eof = 1;
+            else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) goto done;
         }
         if (pleft && (p[0].revents & (POLLOUT | POLLHUP | POLLERR))) {
             k = write(plain, pp, pleft);
             if (k > 0) { pp += k; pleft -= (size_t)k; if (!pleft) last_rx = pump_now_ms(); }
-            else if (k < 0 && errno != EAGAIN && errno != EINTR) goto done;
+            else if (k < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) goto done;
         }
         if (outoff < outn && (p[1].revents & (POLLOUT | POLLHUP | POLLERR))) {
             k = write(wire, out + outoff, outn - outoff);
             if (k > 0) outoff += (size_t)k;
-            else if (k < 0 && errno != EAGAIN && errno != EINTR) goto done;
+            else if (k < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) goto done;
         }
         if ((p[1].events & POLLIN) && !pleft && (p[1].revents & (POLLIN | POLLHUP | POLLERR))) {
             k = read(wire, in + got, need - got);
             if (k == 0) goto done;                     /* cut off before the other end said it was done */
-            if (k < 0) { if (errno == EAGAIN || errno == EINTR) continue; goto done; }
+            if (k < 0) { if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) continue; goto done; }
             got += (size_t)k;
             if (got == RUSH_LEN && need == RUSH_LEN) {
                 long n = rush_record_len(in);
@@ -138,9 +151,9 @@ int pump(int plain, int wire, RushSession *s, int (*allowed)(void *), void *arg)
                 size_t n = need - RUSH_LEN - RUSH_TAG;
                 if (rush_open(&s->recv, in, n) != 0) goto done;
                 last_rx = pump_now_ms();
-                if (in[RUSH_LEN] == REC_DATA && !remote_eof) { pp = in + RUSH_LEN + 1; pleft = n - 1; }
-                else if (in[RUSH_LEN] == REC_EOF && !remote_eof && n == 1) remote_eof = 1;
-                else if (!(in[RUSH_LEN] == REC_PING && n == 1)) goto done;
+                if (in[RUSH_LEN] == RUSH_REC_DATA && !remote_eof) { pp = in + RUSH_LEN + 1; pleft = n - 1; }
+                else if (in[RUSH_LEN] == RUSH_REC_EOF && !remote_eof && n == 1) remote_eof = 1;
+                else if (!(in[RUSH_LEN] == RUSH_REC_PING && n == 1)) goto done;
                 got = 0; need = RUSH_LEN;
             }
         }

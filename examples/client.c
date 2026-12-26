@@ -8,7 +8,6 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/types.h>
-#include <time.h>
 #include <key.h>                                    /* made by rushlight embed */
 #include "record.h"
 
@@ -27,7 +26,7 @@ int main(int argc, char **argv)
     RushSession s;
     size_t n;
     long k;
-    int fd;
+    int fd, rc = 1;
 
     if (argc != 3) { fputs("usage: client HOST PORT\n", stderr); return 2; }
     n = fread(data, 1, sizeof data, stdin);
@@ -36,20 +35,25 @@ int main(int argc, char **argv)
     hints.ai_socktype = SOCK_STREAM;
     if (getaddrinfo(argv[1], argv[2], &hints, &a) != 0) return fail("no such address");
     fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
-    if (fd < 0 || connect(fd, a->ai_addr, a->ai_addrlen) != 0) return fail("cannot connect");
+    if (fd < 0 || connect(fd, a->ai_addr, a->ai_addrlen) != 0) { freeaddrinfo(a); if (fd >= 0) close(fd); return fail("cannot connect"); }
     freeaddrinfo(a);
-    if (random32(eph) != 0) return fail("no random bytes");
+    if (random32(eph) != 0) { close(fd); return fail("no random bytes"); }
 
-    rush_client_hello(&c, rush_key_id, rush_key_seed, (uint64_t)time(NULL), eph, hello);
-    if (put(fd, hello, sizeof hello) != 0 || get(fd, reply, sizeof reply) != 0) return fail("no answer from the server");
-    if (rush_client_finish(&c, reply, &s, NULL) != 0) return fail("wrong key, or the clocks do not agree");
-    if (send_record(fd, &s, PING, 0) != 0) return fail("cannot send");     /* proves that we hold the key */
+    rush_client_hello(&c, rush_key_id, rush_key_seed, eph, hello);
+    rush_wipe(eph, sizeof eph);
+    if (put(fd, hello, sizeof hello) != 0 || get(fd, reply, sizeof reply) != 0) { close(fd); rush_wipe(&c, sizeof c); return fail("no answer from the server"); }
+    if (rush_client_finish(&c, reply, &s) != 0) { close(fd); return fail("wrong key"); }
+    if (send_record(fd, &s, RUSH_REC_PING, 0) != 0) { fail("cannot send"); goto done; }  /* proves that we hold the key */
     memcpy(rec + RUSH_LEN + 1, data, n);
-    if ((n && send_record(fd, &s, DATA, n) != 0) || send_record(fd, &s, END, 0) != 0) return fail("cannot send");
+    if ((n && send_record(fd, &s, RUSH_REC_DATA, n) != 0) || send_record(fd, &s, RUSH_REC_EOF, 0) != 0) { fail("cannot send"); goto done; }
 
-    while ((k = receive_record(fd, &s)) >= 0 && rec[RUSH_LEN] != END)
-        if (rec[RUSH_LEN] == DATA) fwrite(rec + RUSH_LEN + 1, 1, (size_t)k, stdout);
+    while ((k = receive_record(fd, &s)) >= 0 && rec[RUSH_LEN] != RUSH_REC_EOF)
+        if (rec[RUSH_LEN] == RUSH_REC_DATA) fwrite(rec + RUSH_LEN + 1, 1, (size_t)k, stdout);
+    if (k < 0) { fail("the answer was cut off"); goto done; }
+    rc = fflush(stdout) != 0;
+done:
     close(fd);
-    if (k < 0) return fail("the answer was cut off");
-    return fflush(stdout) != 0;
+    rush_session_wipe(&s);
+    rush_wipe(rec, sizeof rec);
+    return rc;
 }

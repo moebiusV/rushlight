@@ -14,6 +14,9 @@ rushlight \- an encrypted TCP tunnel that needs no TLS library
 .B rushlight add\-key
 .IR FILE |\- " [\fB\-k\fR " KEYFILE ]
 .br
+.B rushlight del\-key
+.IR NAME " [\fB\-k\fR " KEYFILE ]
+.br
 .B rushlight embed
 .RB [ \-n
 .IR NAME ]
@@ -40,7 +43,10 @@ Both ends hold a key.
 .B new\-key
 makes one, adds it to the key file and prints a copy for the other machine;
 .B add\-key
-takes such a copy.  Either end can make it.  Carry the copy over a channel you trust, and delete it afterwards.
+takes such a copy;
+.B del\-key
+removes a key from the key file under its lock, atomically.  Either end can make a key.  Carry the copy over a
+channel you trust, and delete it afterwards.
 .PP
 .B embed
 prints a key of the key file as a C header, to build into a program that uses
@@ -48,26 +54,28 @@ prints a key of the key file as a C header, to build into a program that uses
 it declares
 .BR rush_key_id ,
 .B rush_key_seed
-and, when the file has a \fBserver\fR line,
+and, when that key has a server address,
 .BR rush_key_server .
 Write it under a umask of 077, as in
 .BR "(umask 077; rushlight embed > key.h)" .
 Anyone who can read the header, or a program built with it, has the key.  To withdraw it from a
 .BR "rushlight serve" ,
-remove its line there as usual; a program that serves with a built in key has to be built again.
+remove it with
+.BR "rushlight del\-key" ;
+a program that serves with a built in key has to be built again.
 .PP
-A connection that breaks is reset, not closed, so that a cut off transfer cannot pass for a whole one.  When a key's
-line is removed from the server's file, its connections are cut within a few seconds.
+A connection that breaks is reset, not closed, so that a cut off transfer cannot pass for a whole one.  When a key is
+removed from the server's file, its connections are cut within a few seconds.
 .SH OPTIONS
 .TP
 .BI \-l " ADDR:PORT"
-where to listen.  A port alone means this machine only; \fB*\fR means every IPv4 address; an IPv6 address is
-written in brackets.
+where to listen.  A port alone means this machine only; \fB*\fR means every available address (IPv4 and IPv6); an IPv6
+address is written in brackets.  Every address returned for the name is bound.
 .TP
 .BI \-t " HOST:PORT"
 where to connect.
 .B connect
-takes it from the key file's \fBserver\fR line when not given.
+takes it from that key's server address in the key file when not given.
 .TP
 .BI \-n " NAME"
 the key to use, for
@@ -79,7 +87,7 @@ with a file that holds more than one.
 .BI \-s " HOST:PORT"
 for
 .BR new\-key :
-what clients connect to, written into the copy.
+what clients connect to, written into the copy for that key.
 .TP
 .BI \-k " KEYFILE"
 the key file, instead of the one under FILES.
@@ -94,11 +102,12 @@ as the first argument: the version, and exit.
 .I $XDG_CONFIG_HOME/rushlight/keys
 or
 .I $HOME/.config/rushlight/keys
-\- see
+\- must exist and have mode 0600 (no group or other permissions); see
 .BR rushlight\-keys (5).
 .SH LIMITS
-A process for each connection: 64 at once, and 8 that have not yet proven a key.  The handshake must be done in 5
-seconds.  A keepalive goes every 15 seconds, and 45 seconds of silence ends a connection.
+A process for each connection: 64 at once, 16 that have not yet proven a key, and at most 2 unproven from any one
+address.  The handshake must be done in 5 seconds.  A keepalive goes every 15 seconds, and 45 seconds of silence ends a
+connection.
 .SH SECURITY
 rushlight is lightweight: it is meant for simple jobs that need some security.  What the tunnel carries reaches the service at
 .B \-t

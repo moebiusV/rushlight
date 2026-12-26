@@ -4,29 +4,45 @@
 top=$(pwd)
 r=$top/rushlight h=$top/helper
 d=$(mktemp -d "${TMPDIR:-/tmp}/rushlight.XXXXXX") || exit 99
-pe= ps= pc= pc2= pl= es= ee= ec=
-trap 'kill $pe $ps $pc $pc2 $pl $es $ee $ec 2>/dev/null; rm -rf "$d"' 0
+pe= ps= ps2= pc= pc2= pc3= pl= es= ee= ec= h1= h2= h3=
+trap 'kill $pe $ps $ps2 $pc $pc2 $pc3 $pl $es $ee $ec $h1 $h2 $h3 2>/dev/null; rm -rf "$d"' 0
 base=$((20000 + $$ % 20000))
 pe_port=$base sv_port=$((base + 1)) cl_port=$((base + 2)) cl2_port=$((base + 3))
+sv2_port=$((base + 7)) cl3_port=$((base + 8))
 fails=0 n=0
 ok() { n=$((n + 1)); if [ "$1" -ne 0 ]; then fails=$((fails + 1)); echo "FAIL: $2"; fi; }
 
 $r new-key box -s 127.0.0.1:$sv_port -k "$d/server.keys" > "$d/copy" 2>/dev/null; ok $? "new-key"
 $r add-key "$d/copy" -k "$d/client.keys" >/dev/null; ok $? "add-key"
-grep '^server "127.0.0.1:' "$d/client.keys" >/dev/null; ok $? "the server line is kept"
+grep '^key "box" .* "127\.0\.0\.1:' "$d/client.keys" >/dev/null; ok $? "the per-key server address is kept"
 $r add-key "$d/copy" -k "$d/client.keys" >/dev/null 2>&1; [ $? -ne 0 ]; ok $? "a key is added once"
 $r new-key box -k "$d/server.keys" >/dev/null 2>&1; [ $? -ne 0 ]; ok $? "a name is used once"
 ls -l "$d/server.keys" | grep '^-rw-------' >/dev/null; ok $? "a key file is private"
 $r new-key other -k "$d/wrong.keys" >/dev/null 2>&1
 
+# add-key from stdin and per-key server routing with multiple keys
+$r new-key box2 -s 127.0.0.1:$sv2_port -k "$d/server2.keys" > "$d/copy2" 2>/dev/null; ok $? "new-key box2"
+$r add-key - -k "$d/client.keys" < "$d/copy2" >/dev/null; ok $? "add-key from stdin"
+
+# missing keyfile and world-readable keyfile are refused by serve
+$r serve -l 127.0.0.1:$((base + 9)) -t 127.0.0.1:$pe_port -k "$d/missing.keys" 2>/dev/null; [ $? -ne 0 ]; ok $? "serve refuses missing keyfile"
+cp "$d/server.keys" "$d/insecure.keys"
+chmod 644 "$d/insecure.keys"
+$r serve -l 127.0.0.1:$((base + 9)) -t 127.0.0.1:$pe_port -k "$d/insecure.keys" 2>/dev/null; [ $? -ne 0 ]; ok $? "serve refuses insecure keyfile mode"
+chmod 600 "$d/insecure.keys"
+
 $h echo $pe_port & pe=$!
 $r serve -l 127.0.0.1:$sv_port -t 127.0.0.1:$pe_port -k "$d/server.keys" 2>"$d/serve.log" & ps=$!
-$r connect -l 127.0.0.1:$cl_port -k "$d/client.keys" 2>"$d/connect.log" & pc=$!
+$r serve -l 127.0.0.1:$sv2_port -t 127.0.0.1:$pe_port -k "$d/server2.keys" 2>"$d/serve2b.log" & ps2=$!
+$r connect -l 127.0.0.1:$cl_port -n box -k "$d/client.keys" 2>"$d/connect.log" & pc=$!
+$r connect -l 127.0.0.1:$cl3_port -n box2 -k "$d/client.keys" 2>"$d/connect3b.log" & pc3=$!
 $r connect -l 127.0.0.1:$cl2_port -t 127.0.0.1:$sv_port -k "$d/wrong.keys" 2>"$d/connect2.log" & pc2=$!
 sleep 2
 
 echo hello | $h send $cl_port > "$d/out"; ok $? "a short exchange ends well"
 [ "$(cat "$d/out")" = hello ]; ok $? "and brings the bytes back"
+echo second-srv | $h send $cl3_port > "$d/out"; ok $? "multi-key connect routes box2 to its own server"
+[ "$(cat "$d/out")" = second-srv ]; ok $? "and brings the bytes back"
 dd if=/dev/urandom of="$d/big" bs=1024 count=4096 2>/dev/null
 $h send $cl_port < "$d/big" > "$d/out"; ok $? "4 MiB both ways"
 cmp "$d/big" "$d/out"; ok $? "unchanged"
@@ -37,6 +53,16 @@ echo hello | $h send $cl2_port > "$d/out" 2>/dev/null; [ $? -ne 0 ]; ok $? "a wr
 [ ! -s "$d/out" ]; ok $? "and gets nothing"
 sleep 1
 grep 'refused a connection' "$d/serve.log" >/dev/null; ok $? "and is logged"
+
+# per-IP unproven cap: 2 idle connections held open, a 3rd from the same IP is closed right away
+$h hold $sv_port & h1=$!
+$h hold $sv_port & h2=$!
+sleep 1
+$h hold $sv_port & h3=$!
+sleep 1
+kill -0 $h3 2>/dev/null; [ $? -ne 0 ]; ok $? "third unproven connection from same IP is closed"
+wait $h3 2>/dev/null; h3=
+kill $h1 $h2 2>/dev/null; wait $h1 $h2 2>/dev/null; h1=; h2=
 
 # the examples, with the key built in, each against rushlight and both together
 ek=$top/embed_test.d/keys
@@ -51,11 +77,12 @@ echo other-way | $h send $((base + 6)) > "$d/out"; ok $? "rushlight connect reac
 echo both | $top/test_client 127.0.0.1 $((base + 5)) > "$d/out"; ok $? "the example client reaches the example server"
 [ "$(cat "$d/out")" = both ]; ok $? "and brings the bytes back"
 $r embed -k "$d/server.keys" -n nobody >/dev/null 2>&1; [ $? -ne 0 ]; ok $? "embed refuses a name that is not there"
+$r del-key nobody -k "$d/server.keys" >/dev/null 2>&1; [ $? -ne 0 ]; ok $? "del-key refuses a name that is not there"
 
 # a connection that is open when its key is removed is cut off
 (echo first; sleep 12; echo second) | $h send $cl_port > "$d/live" 2>/dev/null & pl=$!
 sleep 2
-grep -v '^key "box"' "$d/server.keys" > "$d/new"; mv "$d/new" "$d/server.keys"
+$r del-key box -k "$d/server.keys" 2>/dev/null; ok $? "del-key"
 wait $pl; [ $? -ne 0 ]; ok $? "a removed key loses its open connection"
 pl=
 grep second "$d/live" >/dev/null; [ $? -ne 0 ]; ok $? "and carries no more"

@@ -12,8 +12,8 @@ docdir = @docdir@
 DESTDIR =
 FUZZTIME = 60
 
-OBJS = main.o keys.o pump.o keys_conf.o hbnf_conf.o random_@RANDOM@.o
-HDRS = src/rushlight.h src/keys.h src/keys_conf.h src/hbnf_conf.h src/pump.h src/random.h src/version.h
+OBJS = main.o keys.o pump.o keys_conf.o random_@RANDOM@.o
+HDRS = src/rushlight.h src/keys.h src/keys_conf.h src/pump.h src/random.h src/version.h
 TESTPROGS = test_vectors helper test_client @OSSLTEST@
 EXAMPLES = README client.c server.c record.h
 
@@ -30,8 +30,6 @@ pump.o: src/pump.c $(HDRS)
 	$(CC) $(CFLAGS) -c -o pump.o src/pump.c
 keys_conf.o: src/keys_conf.c $(HDRS)
 	$(CC) $(CFLAGS) -c -o keys_conf.o src/keys_conf.c
-hbnf_conf.o: src/hbnf_conf.c src/hbnf_conf.h
-	$(CC) $(CFLAGS) -c -o hbnf_conf.o src/hbnf_conf.c
 random_arc4.o: src/random_arc4.c src/random.h
 	$(CC) $(CFLAGS) -c -o random_arc4.o src/random_arc4.c
 random_getentropy.o: src/random_getentropy.c src/random.h
@@ -62,12 +60,8 @@ check: rushlight $(TESTPROGS)
 
 # needs clang's libFuzzer; never part of all or check
 fuzz:
-	clang -g -O1 -fsanitize=fuzzer,address,undefined -D_DEFAULT_SOURCE -Isrc -o fuzz_rushlight tests/fuzz_rushlight.c src/keys_conf.c src/hbnf_conf.c
+	clang -g -O1 -fsanitize=fuzzer,address,undefined -D_DEFAULT_SOURCE -Isrc -o fuzz_rushlight tests/fuzz_rushlight.c src/keys_conf.c
 	./fuzz_rushlight -max_total_time=$(FUZZTIME) -close_fd_mask=2 -max_len=4096
-
-# only for a change of grammar/keys.hbnf; needs hbnf
-regen-parsers:
-	HBNF="$(HBNF)" HBNF_TEMPLATES="$(HBNF_TEMPLATES)" sh grammar/regen.sh
 
 install: rushlight
 	mkdir -p $(DESTDIR)$(bindir) $(DESTDIR)$(includedir) $(DESTDIR)$(mandir)/man1 $(DESTDIR)$(mandir)/man3 $(DESTDIR)$(mandir)/man5 $(DESTDIR)$(mandir)/man7 $(DESTDIR)$(docdir)/examples
@@ -98,7 +92,7 @@ distclean: clean
 	rm -f examples/key.h
 	rm -f Makefile rushlight-$(VERSION).tar.gz
 
-DISTFILES = AUTHORS COPYING ChangeLog HACKING INSTALL Makefile.in NEWS README.md configure docs examples grammar man src tests tools
+DISTFILES = AUTHORS COPYING ChangeLog HACKING INSTALL Makefile.in NEWS README.md configure docs examples man src tests tools
 
 dist:
 	grep '"$(VERSION)"' src/version.h >/dev/null

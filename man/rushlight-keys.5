@@ -2,38 +2,37 @@
 .SH NAME
 rushlight\-keys \- the key file of rushlight
 .SH DESCRIPTION
-A text file.  Its grammar is
-.I grammar/keys.hbnf
-in the source; the program's parser is generated from it.
+A text file with one directive per line:
 .PP
 .nf
-key "NAME" ID SECRET
-server "HOST:PORT"
+key "NAME" ID SECRET ["HOST:PORT"]
 .fi
 .TP
-.B key
 .I NAME
 is 1 to 64 letters, digits, dots, dashes or underscores.
+.TP
 .I ID
 is 16 hexadecimal digits and names the key on the wire.
-.I SECRET
-is 64 hexadecimal digits.  Two lines may not have the same ID.
 .TP
-.B server
-where
+.I SECRET
+is 64 hexadecimal digits.
+.TP
+.I HOST:PORT
+is optional and gives the server address that
 .B rushlight connect
-goes when not told with
+uses for that key when not told with
 .BR \-t .
 .PP
-A
+Names and IDs must both be unique within a file.  A
 .B #
-starts a comment.  A bad line is reported by its number only, never quoted, and a file with an error grants
-nothing.
+outside double quotes starts a comment.  A bad line is reported by its number only, never quoted, and a file with an
+error grants nothing.
 .PP
 .B rushlight
-writes the file whole, to a new file renamed into place, under a lock on
+requires an existing key file to have no group or other permissions (mode 0600).  It writes the file whole, to a new
+mode 0600 file renamed into place, under a lock on
 .IR KEYFILE .lock.
-A new file has mode 0600; an existing one keeps its owner and mode.
-To take a key away, delete its line.
+To take a key away, run
+.BR "rushlight del\-key" .
 .SH "SEE ALSO"
 .BR rushlight (1)

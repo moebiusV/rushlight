@@ -11,12 +11,11 @@ static int fails, checks;
 static void check(int ok, const char *what) { checks++; if (!ok) { fails++; printf("FAIL: %s\n", what); } }
 static void unhex(const char *h, uint8_t *out, size_t n) { size_t i; for (i = 0; i < n; i++) { unsigned v = 0; sscanf(h + 2 * i, "%2x", &v); out[i] = (uint8_t)v; } }
 static int is_hex(const uint8_t *p, const char *h, size_t n) { uint8_t w[128]; unhex(h, w, n); return memcmp(p, w, n) == 0; }
+static int is_zero(const void *p, size_t n) { const uint8_t *b = (const uint8_t *)p; size_t i; for (i = 0; i < n; i++) if (b[i]) return 0; return 1; }
 static void rnd(void *p, size_t n) { if (random_fill(p, n) != 0) exit(99); }
 
 static void primitives(void)
 {
-    uint8_t h1[32];
-    (void)h1;
     {   /* RFC 7748, 5.2: the iterated test, 1000 times; 6.1: a key pair */
         uint8_t k[32] = { 9 }, u[32] = { 9 }, r[32];
         for (int i = 1; i <= 1000; i++) {
@@ -54,23 +53,24 @@ static void primitives(void)
     }
 }
 
-/* one handshake with the client's clock at tc and the server's at ts; 0 or what failed */
-static int shake(const uint8_t *cseed, const uint8_t *sseed, uint64_t tc, uint64_t ts, RushSession *c, RushSession *s, long long *off, int *src)
+/* one handshake; 0 or what failed */
+static int shake(const uint8_t *cseed, const uint8_t *sseed, RushSession *c, RushSession *s, int *src)
 {
     RushClient lc; uint8_t id[RUSH_ID] = { 1, 2, 3, 4, 5, 6, 7, 8 }, got[RUSH_ID], hello[RUSH_HELLO], reply[RUSH_REPLY], r1[32], r2[32];
     rnd(r1, 32); rnd(r2, 32);
-    rush_client_hello(&lc, id, cseed, tc, r1, hello);
+    rush_client_hello(&lc, id, cseed, r1, hello);
     if (rush_hello_id(hello, got) != 0 || memcmp(got, id, RUSH_ID)) return -2;
-    *src = rush_server(hello, sseed, ts, r2, reply, s);
+    *src = rush_server(hello, sseed, r2, reply, s);
     if (*src < 0) return -3;
-    return rush_client_finish(&lc, reply, c, off);
+    return rush_client_finish(&lc, reply, c);
 }
 
 /* seal msg from one end and open it at the other */
 static int pass(RushSession *from, RushSession *to, const char *msg)
 {
     uint8_t rec[RUSH_LEN + 256 + RUSH_TAG]; size_t n = strlen(msg);
-    memcpy(rec + RUSH_LEN, msg, n); rush_seal(&from->send, rec, n);
+    memcpy(rec + RUSH_LEN, msg, n);
+    if (rush_seal(&from->send, rec, n) != 0) return -1;
     if (rush_record_len(rec) != (long)n) return -1;
     if (rush_open(&to->recv, rec, n) != 0) return -1;
     return memcmp(rec + RUSH_LEN, msg, n) != 0;
@@ -79,24 +79,25 @@ static int pass(RushSession *from, RushSession *to, const char *msg)
 static void handshake(void)
 {
     uint8_t seed[32], other[32], rec[2][RUSH_LEN + 3 + RUSH_TAG], copy[sizeof rec[0]];
-    RushSession c, s; long long off = 0; int src = 0; uint64_t now = 1800000000;
+    RushSession c, s; int src = 0;
     rnd(seed, 32); rnd(other, 32);
 
-    check(shake(seed, seed, now, now, &c, &s, &off, &src) == 0 && src == 0 && off == 0, "a good handshake");
+    check(RUSH_REC_DATA == 0 && RUSH_REC_EOF == 1 && RUSH_REC_PING == 2, "record type constants");
+    check(shake(seed, seed, &c, &s, &src) == 0 && src == 0, "a good handshake");
     check(pass(&c, &s, "up") == 0 && pass(&s, &c, "down") == 0 && pass(&c, &s, "") == 0 && pass(&s, &c, "again") == 0, "records both ways");
-    check(shake(seed, other, now, now, &c, &s, &off, &src) == -1, "a server with another seed is refused by the client");
+    rush_session_wipe(&c);
+    check(is_zero(&c, sizeof c), "rush_session_wipe zeroes session");
+
+    memset(&c, 0xaa, sizeof c);
+    check(shake(seed, other, &c, &s, &src) == -1 && is_zero(&c, sizeof c), "a server with another seed is refused and session wiped");
     {   /* and the client with another seed cannot make a record the server opens */
-        RushSession c2, s2; shake(seed, seed, now, now, &c2, &s2, &off, &src);
-        shake(seed, other, now, now, &c, &s, &off, &src);
+        RushSession c2, s2; shake(seed, seed, &c2, &s2, &src);
+        shake(seed, other, &c, &s, &src);
         check(pass(&c2, &s, "forged") != 0, "a record from another session is refused");
     }
-    check(shake(seed, seed, now, now + RUSH_STEP_S, &c, &s, &off, &src) == 0 && src == 0, "a clock one step off is accepted");
-    check(shake(seed, seed, now + RUSH_STEP_S, now, &c, &s, &off, &src) == 0 && src == 0, "and one step the other way");
-    check(shake(seed, seed, now, now + 5 * RUSH_STEP_S, &c, &s, &off, &src) == 1 && src == 1 && off == 5 * RUSH_STEP_S, "a slow clock is refused and the difference told");
-    check(shake(seed, seed, now + 600, now, &c, &s, &off, &src) == 1 && src == 1 && off == -600, "a fast clock likewise");
 
-    shake(seed, seed, now, now, &c, &s, &off, &src);
-    for (int i = 0; i < 2; i++) { memcpy(rec[i] + RUSH_LEN, "buy", 3); rush_seal(&c.send, rec[i], 3); }
+    shake(seed, seed, &c, &s, &src);
+    for (int i = 0; i < 2; i++) { memcpy(rec[i] + RUSH_LEN, "buy", 3); check(rush_seal(&c.send, rec[i], 3) == 0, "rush_seal ok"); }
     memcpy(copy, rec[1], sizeof copy);
     check(rush_open(&s.recv, copy, 3) != 0, "a record out of order is refused");
     memcpy(copy, rec[0], sizeof copy);
@@ -111,11 +112,23 @@ static void handshake(void)
     memcpy(copy, rec[1], sizeof copy);
     check(rush_open(&s.recv, copy, 3) == 0 && !memcmp(copy + RUSH_LEN, "buy", 3), "the second record still opens unchanged");
     { uint8_t big[4] = { 0xff, 0xff, 0xff, 0xff }; check(rush_record_len(big) == -1, "an absurd length is refused"); }
-    {   /* a public key of small order gives an all-zero secret */
+    {   /* bounds and counter-exhaustion checks */
+        RushDir d = { { 1 }, 7 };
+        uint8_t tiny[RUSH_LEN + 1 + RUSH_TAG] = { 0 };
+        check(rush_seal(&d, tiny, RUSH_MAX_RECORD + 1) == -1 && d.n == 7, "rush_seal rejects oversize record without incrementing counter");
+        check(rush_open(&d, tiny, RUSH_MAX_RECORD + 1) == -1 && d.n == 7, "rush_open rejects oversize record");
+        d.n = UINT64_MAX;
+        check(rush_seal(&d, tiny, 1) == -1 && d.n == UINT64_MAX, "rush_seal rejects exhausted counter");
+        check(rush_open(&d, tiny, 1) == -1 && d.n == UINT64_MAX, "rush_open rejects exhausted counter");
+    }
+    {   /* a public key of small order gives an all-zero secret; wrong version refused; session wiped on failure */
         uint8_t hello[RUSH_HELLO] = "RUSH", reply[RUSH_REPLY], r[32];
         rnd(r, 32); hello[4] = RUSH_VERSION;
-        check(rush_server(hello, seed, now, r, reply, &s) == -1, "an all-zero public key is refused");
-        hello[4] = 2; check(rush_server(hello, seed, now, r, reply, &s) == -1, "another version is refused");
+        memset(&s, 0xaa, sizeof s);
+        check(rush_server(hello, seed, r, reply, &s) == -1 && is_zero(&s, sizeof s), "an all-zero public key is refused and session wiped");
+        hello[4] = 1;
+        memset(&s, 0xaa, sizeof s);
+        check(rush_server(hello, seed, r, reply, &s) == -1 && is_zero(&s, sizeof s), "another version is refused and session wiped");
     }
 }
 

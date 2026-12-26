@@ -11,7 +11,6 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/types.h>
-#include <time.h>
 #include <key.h>                                    /* made by rushlight embed */
 #include "record.h"
 
@@ -19,20 +18,33 @@ enum { WAIT_S = 40 };                              /* a silent peer is dropped; 
 
 static void serve_one(int fd)
 {
-    unsigned char hello[RUSH_HELLO], reply[RUSH_REPLY], id[RUSH_ID], eph[32];
+    unsigned char hello[RUSH_HELLO], reply[RUSH_REPLY], id[RUSH_ID], seed[32], eph[32];
     RushSession s;
+    int known;
     long k;
 
-    if (get(fd, hello, sizeof hello) != 0 || rush_hello_id(hello, id) != 0 || memcmp(id, rush_key_id, RUSH_ID) != 0) return;
-    if (random32(eph) != 0 || rush_server(hello, rush_key_seed, (uint64_t)time(NULL), eph, reply, &s) != 0) return;
-    if (put(fd, reply, sizeof reply) != 0) return;
-    if (receive_record(fd, &s) != 0 || rec[RUSH_LEN] != PING) return;          /* not proven, not served */
+    memset(&s, 0, sizeof s);
+    if (get(fd, hello, sizeof hello) != 0 || rush_hello_id(hello, id) != 0) return;
+    known = memcmp(id, rush_key_id, RUSH_ID) == 0;
+    /* answer an unknown key id with a random seed so the reply looks like any other */
+    if (known) memcpy(seed, rush_key_seed, 32);
+    else if (random32(seed) != 0) return;
+    if (random32(eph) != 0 || rush_server(hello, seed, eph, reply, &s) != 0) goto done;
+    rush_wipe(eph, sizeof eph);
+    rush_wipe(seed, sizeof seed);
+    if (put(fd, reply, sizeof reply) != 0) goto done;
+    if (receive_record(fd, &s) != 0 || rec[RUSH_LEN] != RUSH_REC_PING || !known) goto done;  /* not proven, not served */
 
-    while ((k = receive_record(fd, &s)) >= 0 && rec[RUSH_LEN] != END)
-        if (rec[RUSH_LEN] == DATA && send_record(fd, &s, DATA, (size_t)k) != 0) return;
-    if (k < 0 || send_record(fd, &s, END, 0) != 0) return;
+    while ((k = receive_record(fd, &s)) >= 0 && rec[RUSH_LEN] != RUSH_REC_EOF)
+        if (rec[RUSH_LEN] == RUSH_REC_DATA && send_record(fd, &s, RUSH_REC_DATA, (size_t)k) != 0) goto done;
+    if (k < 0 || send_record(fd, &s, RUSH_REC_EOF, 0) != 0) goto done;
     shutdown(fd, SHUT_WR);
     while (read(fd, rec, sizeof rec) > 0) continue;
+done:
+    rush_wipe(eph, sizeof eph);
+    rush_wipe(seed, sizeof seed);
+    rush_session_wipe(&s);
+    rush_wipe(rec, sizeof rec);
 }
 
 int main(int argc, char **argv)
@@ -50,6 +62,8 @@ int main(int argc, char **argv)
     if (ls < 0 || setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one) != 0 || bind(ls, a->ai_addr, a->ai_addrlen) != 0 ||
         listen(ls, 4) != 0) {
         fprintf(stderr, "server: cannot listen on port %s\n", argv[1]);
+        if (a) freeaddrinfo(a);
+        if (ls >= 0) close(ls);
         return 1;
     }
     freeaddrinfo(a);

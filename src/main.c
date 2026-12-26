@@ -28,9 +28,14 @@
 #include "rushlight.h"
 #include "version.h"
 
-enum { MAX_CONN = 64, MAX_UNPROVEN = 8, HANDSHAKE_MS = 5000 };
+enum { MAX_CONN = 64, MAX_UNPROVEN = 16, MAX_UNPROVEN_PER_IP = 2, HANDSHAKE_MS = 5000, MAX_LISTEN = 8 };
 
 struct addr { char host[256]; char port[16]; };
+
+struct peer_ip {
+    int family;
+    unsigned char addr[16];
+};
 
 struct conf {
     int serving;
@@ -38,6 +43,20 @@ struct conf {
     char keyfile[1024];
     const char *name;                                  /* connect: the key to use */
 };
+
+static int chld_pipe[2] = { -1, -1 };
+
+static void on_sigchld(int sig)
+{
+    int saved = errno;
+    char b = 1;
+    (void)sig;
+    if (chld_pipe[1] >= 0) {
+        ssize_t r = write(chld_pipe[1], &b, 1);
+        (void)r;
+    }
+    errno = saved;
+}
 
 static void say(const char *fmt, ...)
 {
@@ -73,41 +92,63 @@ static struct addrinfo *lookup(const struct addr *a, int passive)
     const char *host = passive && !strcmp(a->host, "*") ? NULL : a->host;
     memset(&hints, 0, sizeof hints);
     hints.ai_socktype = SOCK_STREAM;
-    hints.ai_family = host ? AF_UNSPEC : AF_INET;
+    hints.ai_family = AF_UNSPEC;
     hints.ai_flags = passive ? AI_PASSIVE : 0;
     if (getaddrinfo(host, a->port, &hints, &res) != 0) return NULL;
     return res;
 }
 
-static int listen_on(const struct addr *a)
+/* bind all addresses returned by getaddrinfo (up to cap); returns number of listening sockets */
+static int listen_on(const struct addr *a, int *fds, int cap)
 {
-    struct addrinfo *res = lookup(a, 1);
-    int fd = -1, one = 1;
-    if (!res) { say("%s: no such address", a->host); return -1; }
-    fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
-    if (fd < 0 || setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one) != 0 || bind(fd, res->ai_addr, res->ai_addrlen) != 0 || listen(fd, 16) != 0) {
-        say("cannot listen on %s:%s: %s", a->host, a->port, strerror(errno));
-        if (fd >= 0) close(fd);
-        fd = -1;
+    struct addrinfo *res = lookup(a, 1), *p;
+    int n = 0, one = 1, last_err = 0;
+    if (!res) { say("%s: no such address", a->host); return 0; }
+    for (p = res; p && n < cap; p = p->ai_next) {
+        int fd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (fd < 0) {
+            last_err = errno;
+            if (errno == EAFNOSUPPORT || errno == EPROTONOSUPPORT) continue;
+            continue;
+        }
+#ifdef IPV6_V6ONLY
+        if (p->ai_family == AF_INET6) setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof one);
+#endif
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+        if (bind(fd, p->ai_addr, p->ai_addrlen) != 0 || listen(fd, 16) != 0) {
+            last_err = errno;
+            close(fd);
+            if (last_err == EAFNOSUPPORT || last_err == EPROTONOSUPPORT || last_err == EADDRNOTAVAIL) continue;
+            continue;
+        }
+        fds[n++] = fd;
     }
     freeaddrinfo(res);
-    return fd;
+    if (n == 0) say("cannot listen on %s:%s: %s", a->host, a->port, strerror(last_err ? last_err : EADDRNOTAVAIL));
+    return n;
 }
 
 static int dial(const struct addr *a)
 {
     struct addrinfo *res = lookup(a, 0), *p;
+    long long deadline = pump_now_ms() + HANDSHAKE_MS;
     int fd = -1;
     for (p = res; p && fd < 0; p = p->ai_next) {
+        long long left = deadline - pump_now_ms();
         int f, err = 0;
         socklen_t len = sizeof err;
         struct pollfd w;
+        if (left <= 0) break;
         if ((fd = socket(p->ai_family, p->ai_socktype, p->ai_protocol)) < 0) continue;
         f = fcntl(fd, F_GETFL, 0);
         fcntl(fd, F_SETFL, f | O_NONBLOCK);
         if (connect(fd, p->ai_addr, p->ai_addrlen) != 0) {
             w.fd = fd; w.events = POLLOUT; w.revents = 0;
-            if (errno != EINPROGRESS || poll(&w, 1, HANDSHAKE_MS) != 1 || getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0 || err) { close(fd); fd = -1; continue; }
+            if (errno != EINPROGRESS || poll(&w, 1, (int)left) != 1 || getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0 || err) {
+                close(fd);
+                fd = -1;
+                continue;
+            }
         }
         fcntl(fd, F_SETFL, f);
     }
@@ -123,6 +164,31 @@ static void reset_on_close(int fd)
     setsockopt(fd, SOL_SOCKET, SO_LINGER, &l, sizeof l);
 }
 
+static void extract_peer_ip(const struct sockaddr_storage *ss, struct peer_ip *out)
+{
+    memset(out, 0, sizeof *out);
+    if (ss->ss_family == AF_INET) {
+        const struct sockaddr_in *sin = (const struct sockaddr_in *)ss;
+        out->family = AF_INET;
+        memcpy(out->addr, &sin->sin_addr, 4);
+    } else if (ss->ss_family == AF_INET6) {
+        const struct sockaddr_in6 *sin6 = (const struct sockaddr_in6 *)ss;
+        static const unsigned char v4mapped[12] = { 0,0,0,0,0,0,0,0,0,0,0xff,0xff };
+        if (memcmp(sin6->sin6_addr.s6_addr, v4mapped, 12) == 0) {
+            out->family = AF_INET;
+            memcpy(out->addr, sin6->sin6_addr.s6_addr + 12, 4);
+        } else {
+            out->family = AF_INET6;
+            memcpy(out->addr, sin6->sin6_addr.s6_addr, 16);
+        }
+    }
+}
+
+static int peer_ip_eq(const struct peer_ip *a, const struct peer_ip *b)
+{
+    return a->family != 0 && a->family == b->family && memcmp(a->addr, b->addr, 16) == 0;
+}
+
 /* the key with this id (id not NULL) or this name (name not NULL, or the only key); 0 if it is there */
 static int find_key(const char *keyfile, const unsigned char *id, const char *name, struct keys_conf_key *k)
 {
@@ -136,17 +202,24 @@ static int find_key(const char *keyfile, const unsigned char *id, const char *na
     return rc;
 }
 
-/* asked while a connection runs: is its key still in the file, unchanged?  The file is read again only when it has changed. */
-struct watch { const char *keyfile; struct keys_conf_key key; struct stat st; int ok; };
+/* asked while a connection runs: is its key still in the file, unchanged?  The file is read again when changed or modified within the same second. */
+struct watch { const char *keyfile; struct keys_conf_key key; struct stat st; time_t read_at; int ok; };
 
 static int still_allowed(void *arg)
 {
     struct watch *w = arg;
     struct keys_conf_key k;
     struct stat st;
+    time_t now;
     if (stat(w->keyfile, &st) != 0) return 0;
-    if (st.st_ino == w->st.st_ino && st.st_size == w->st.st_size && st.st_mtime == w->st.st_mtime && st.st_ctime == w->st.st_ctime) return w->ok;
+    if (st.st_ino == w->st.st_ino && st.st_size == w->st.st_size &&
+        st.st_mtime == w->st.st_mtime && st.st_ctime == w->st.st_ctime &&
+        st.st_mtime < w->read_at && st.st_ctime < w->read_at)
+        return w->ok;
+    now = time(NULL);
     w->st = st;
+    w->read_at = now;
+    memset(&k, 0, sizeof k);
     w->ok = find_key(w->keyfile, w->key.id, NULL, &k) == 0 && rush_equal(k.secret, w->key.secret, 32);
     rush_wipe(&k, sizeof k);
     return w->ok;
@@ -161,22 +234,24 @@ static void serve_one(const struct conf *c, int wire, int proven_fd)
     RushSession s;
     int known, rc, plain;
 
+    pump_nonblock(wire);
     memset(&w, 0, sizeof w);
+    memset(&s, 0, sizeof s);
     w.keyfile = c->keyfile;
     w.ok = 1;
     if (pump_read_by(wire, hello, sizeof hello, deadline) != 0 || rush_hello_id(hello, id) != 0) return;
+    w.read_at = time(NULL);
     if (stat(c->keyfile, &w.st) != 0) memset(&w.st, 0, sizeof w.st);
     known = find_key(c->keyfile, id, NULL, &w.key) == 0;
     /* a key that is not known is answered like any other, with a secret nobody holds */
     if (known) memcpy(secret, w.key.secret, 32);
-    else if (random_fill(secret, 32) != 0) return;
-    if (random_fill(eph, 32) != 0) return;
-    rc = rush_server(hello, secret, (uint64_t)time(NULL), eph, reply, &s);
+    else if (random_fill(secret, 32) != 0) goto done;
+    if (random_fill(eph, 32) != 0) goto done;
+    rc = rush_server(hello, secret, eph, reply, &s);
     rush_wipe(eph, sizeof eph); rush_wipe(secret, sizeof secret);
-    if (rc < 0 || pump_write_by(wire, reply, sizeof reply, deadline) != 0) goto done;
-    if (rc == 1) { if (known) say("%s: the two clocks are more than %d seconds apart", w.key.name, RUSH_STEP_S * RUSH_SKEW); goto done; }
+    if (rc != 0 || pump_write_by(wire, reply, sizeof reply, deadline) != 0) goto done;
     if (pump_read_by(wire, first, sizeof first, deadline) != 0 || rush_record_len(first) != 1 || rush_open(&s.recv, first, 1) != 0 ||
-        first[RUSH_LEN] != REC_PING || !known) {
+        first[RUSH_LEN] != RUSH_REC_PING || !known) {
         say("refused a connection: a key that is not known, or a wrong secret");
         goto done;
     }
@@ -186,80 +261,136 @@ static void serve_one(const struct conf *c, int wire, int proven_fd)
     if (pump(plain, wire, &s, still_allowed, &w) != 0) { reset_on_close(plain); say("%s: the connection was cut off", w.key.name); }
     close(plain);
 done:
-    rush_wipe(&w, sizeof w); rush_wipe(&s, sizeof s);
+    rush_wipe(eph, sizeof eph); rush_wipe(secret, sizeof secret);
+    rush_wipe(&w, sizeof w); rush_session_wipe(&s);
 }
 
 /* connect: one plain connection from this side, carried to the server */
 static void connect_one(const struct conf *c, int plain)
 {
     unsigned char hello[RUSH_HELLO], reply[RUSH_REPLY], eph[32], first[RUSH_LEN + 1 + RUSH_TAG];
-    long long deadline, off = 0;
+    long long deadline;
     struct keys_conf_key k;
     RushClient cl;
     RushSession s;
-    int wire = -1, rc, ok = 0;
+    int wire = -1, ok = 0;
 
+    memset(&k, 0, sizeof k);
+    memset(&cl, 0, sizeof cl);
+    memset(&s, 0, sizeof s);
     if (find_key(c->keyfile, NULL, c->name, &k) != 0) { say("no key: %s", c->keyfile); goto done; }
     if ((wire = dial(&c->target)) < 0) { say("cannot reach %s:%s", c->target.host, c->target.port); goto done; }
+    pump_nonblock(wire);
     if (random_fill(eph, sizeof eph) != 0) { say("no random bytes"); goto done; }
     deadline = pump_now_ms() + HANDSHAKE_MS;
-    rush_client_hello(&cl, k.id, k.secret, (uint64_t)time(NULL), eph, hello);
+    rush_client_hello(&cl, k.id, k.secret, eph, hello);
     rush_wipe(eph, sizeof eph);
     if (pump_write_by(wire, hello, sizeof hello, deadline) != 0 || pump_read_by(wire, reply, sizeof reply, deadline) != 0) { say("no answer from the server"); goto done; }
-    rc = rush_client_finish(&cl, reply, &s, &off);
-    if (rc < 0) { say("the server does not accept the key \"%s\"", k.name); goto done; }
-    if (rc > 0) { say("the clock of this machine is %ld seconds off", (long)-off); goto done; }
-    first[RUSH_LEN] = REC_PING;
-    rush_seal(&s.send, first, 1);
-    if (pump_write_by(wire, first, sizeof first, deadline) != 0) { say("no answer from the server"); goto done; }
+    if (rush_client_finish(&cl, reply, &s) != 0) { say("the server does not accept the key \"%s\"", k.name); goto done; }
+    first[RUSH_LEN] = RUSH_REC_PING;
+    if (rush_seal(&s.send, first, 1) != 0 || pump_write_by(wire, first, sizeof first, deadline) != 0) { say("no answer from the server"); goto done; }
     ok = pump(plain, wire, &s, NULL, NULL) == 0;
     if (!ok) say("the connection was cut off (a key that the server has removed, or the network)");
 done:
     if (!ok) reset_on_close(plain);
     if (wire >= 0) close(wire);
-    rush_wipe(&k, sizeof k); rush_wipe(&s, sizeof s); rush_wipe(&cl, sizeof cl);
+    rush_wipe(eph, sizeof eph);
+    rush_wipe(&k, sizeof k); rush_session_wipe(&s); rush_wipe(&cl, sizeof cl);
+}
+
+static void reap_children(pid_t *pids, int *pipes, struct peer_ip *peers, int *n)
+{
+    int i;
+    for (i = 0; i < *n; ) {
+        if (waitpid(pids[i], NULL, WNOHANG) == pids[i]) {
+            if (pipes[i] >= 0) close(pipes[i]);
+            (*n)--;
+            pids[i] = pids[*n];
+            pipes[i] = pipes[*n];
+            peers[i] = peers[*n];
+        } else i++;
+    }
+}
+
+static void drain_chld_pipe(void)
+{
+    char buf[64];
+    while (read(chld_pipe[0], buf, sizeof buf) > 0) continue;
 }
 
 /* accept and fork.  A child of serve holds the write end of a pipe until its client is proven: the end of file on it is the proof (or the
- * child's death), and until then it counts against MAX_UNPROVEN. */
+ * child's death), and until then it counts against MAX_UNPROVEN and MAX_UNPROVEN_PER_IP. */
 static int run(const struct conf *c)
 {
     pid_t pids[MAX_CONN];
-    int pipes[MAX_CONN], n = 0, i, ls;
-    if ((ls = listen_on(&c->listen)) < 0) return 1;
+    int pipes[MAX_CONN], ls[MAX_LISTEN], nls, n = 0, i, k;
+    struct peer_ip peers[MAX_CONN];
+    struct sigaction sa;
+
+    if (pipe(chld_pipe) != 0) { say("pipe: %s", strerror(errno)); return 1; }
+    pump_nonblock(chld_pipe[0]);
+    pump_nonblock(chld_pipe[1]);
+    fcntl(chld_pipe[0], F_SETFD, FD_CLOEXEC);
+    fcntl(chld_pipe[1], F_SETFD, FD_CLOEXEC);
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_sigchld;
+    sa.sa_flags = SA_RESTART;
+    sigemptyset(&sa.sa_mask);
+    if (sigaction(SIGCHLD, &sa, NULL) != 0) { say("sigaction: %s", strerror(errno)); return 1; }
+
+    nls = listen_on(&c->listen, ls, MAX_LISTEN);
+    if (nls == 0) return 1;
     say("%s on %s:%s, %s %s:%s", c->serving ? "serving" : "listening", c->listen.host, c->listen.port,
         c->serving ? "passing on to" : "to the server at", c->target.host, c->target.port);
     for (;;) {
-        struct pollfd p[MAX_CONN + 1];
-        int unproven = 0, pfd[2] = { -1, -1 }, fd;
-        pid_t pid;
-        for (i = 0; i < n; ) {
-            if (waitpid(pids[i], NULL, WNOHANG) == pids[i]) {
-                if (pipes[i] >= 0) close(pipes[i]);
-                n--; pids[i] = pids[n]; pipes[i] = pipes[n];
-            } else i++;
-        }
-        p[0].fd = ls; p[0].events = POLLIN; p[0].revents = 0;
-        for (i = 0; i < n; i++) { p[i + 1].fd = pipes[i]; p[i + 1].events = POLLIN; p[i + 1].revents = 0; }
-        if (poll(p, (nfds_t)n + 1, 1000) < 0) { if (errno == EINTR) continue; say("poll: %s", strerror(errno)); return 1; }
+        struct pollfd p[MAX_LISTEN + 1 + MAX_CONN];
+        reap_children(pids, pipes, peers, &n);
+        for (k = 0; k < nls; k++) { p[k].fd = ls[k]; p[k].events = POLLIN; p[k].revents = 0; }
+        p[nls].fd = chld_pipe[0]; p[nls].events = POLLIN; p[nls].revents = 0;
+        for (i = 0; i < n; i++) { p[nls + 1 + i].fd = pipes[i]; p[nls + 1 + i].events = POLLIN; p[nls + 1 + i].revents = 0; }
+        if (poll(p, (nfds_t)(nls + 1 + n), 1000) < 0) { if (errno == EINTR) continue; say("poll: %s", strerror(errno)); return 1; }
+        if (p[nls].revents & POLLIN) drain_chld_pipe();
         for (i = 0; i < n; i++)
-            if (pipes[i] >= 0 && p[i + 1].revents) { close(pipes[i]); pipes[i] = -1; }
-        if (!(p[0].revents & POLLIN)) continue;
-        if ((fd = accept(ls, NULL, NULL)) < 0) { if (errno != EINTR && errno != ECONNABORTED) { say("accept: %s", strerror(errno)); sleep(1); } continue; }
-        for (i = 0; i < n; i++) unproven += pipes[i] >= 0;
-        if (n >= MAX_CONN || unproven >= MAX_UNPROVEN || (c->serving && pipe(pfd) != 0)) { close(fd); continue; }
-        pid = fork();
-        if (pid == 0) {
-            close(ls);
-            for (i = 0; i < n; i++) if (pipes[i] >= 0) close(pipes[i]);
-            if (c->serving) { close(pfd[0]); serve_one(c, fd, pfd[1]); }
-            else connect_one(c, fd);
-            _exit(0);
+            if (pipes[i] >= 0 && p[nls + 1 + i].revents) { close(pipes[i]); pipes[i] = -1; }
+        reap_children(pids, pipes, peers, &n);
+        for (k = 0; k < nls; k++) {
+            struct sockaddr_storage ss;
+            socklen_t slen = sizeof ss;
+            struct peer_ip peer;
+            int unproven = 0, same_ip = 0, pfd[2] = { -1, -1 }, fd;
+            pid_t pid;
+            if (!(p[k].revents & POLLIN)) continue;
+            if ((fd = accept(ls[k], (struct sockaddr *)&ss, &slen)) < 0) {
+                if (errno != EINTR && errno != ECONNABORTED) { say("accept: %s", strerror(errno)); sleep(1); }
+                continue;
+            }
+            extract_peer_ip(&ss, &peer);
+            for (i = 0; i < n; i++) {
+                if (pipes[i] >= 0) {
+                    unproven++;
+                    if (peer_ip_eq(&peers[i], &peer)) same_ip++;
+                }
+            }
+            if (n >= MAX_CONN || unproven >= MAX_UNPROVEN || (c->serving && same_ip >= MAX_UNPROVEN_PER_IP) || (c->serving && pipe(pfd) != 0)) {
+                close(fd);
+                continue;
+            }
+            pid = fork();
+            if (pid == 0) {
+                int j;
+                signal(SIGCHLD, SIG_DFL);
+                close(chld_pipe[0]); close(chld_pipe[1]);
+                for (j = 0; j < nls; j++) close(ls[j]);
+                for (j = 0; j < n; j++) if (pipes[j] >= 0) close(pipes[j]);
+                if (c->serving) { close(pfd[0]); serve_one(c, fd, pfd[1]); }
+                else connect_one(c, fd);
+                _exit(0);
+            }
+            close(fd);
+            if (c->serving) close(pfd[1]);
+            if (pid < 0) { say("fork: %s", strerror(errno)); if (c->serving) close(pfd[0]); continue; }
+            pids[n] = pid; pipes[n] = pfd[0]; peers[n] = peer; n++;
         }
-        close(fd);
-        if (c->serving) close(pfd[1]);
-        if (pid < 0) { say("fork: %s", strerror(errno)); if (c->serving) close(pfd[0]); continue; }
-        pids[n] = pid; pipes[n] = pfd[0]; n++;
     }
 }
 
@@ -269,12 +400,14 @@ static void usage(FILE *f)
           "       rushlight connect -l ADDR:PORT [-t HOST:PORT] [-n NAME] [-k KEYFILE]\n"
           "       rushlight new-key NAME [-s HOST:PORT] [-k KEYFILE]\n"
           "       rushlight add-key FILE|- [-k KEYFILE]\n"
+          "       rushlight del-key NAME [-k KEYFILE]\n"
           "       rushlight embed [-n NAME] [-k KEYFILE]\n"
           "An encrypted tunnel that needs no TLS library.\n\n"
           "  serve      take rushlight connections on -l and pass them on in the clear to -t\n"
           "  connect    take plain connections on -l and carry them to the serve at -t\n"
           "  new-key    make a key, add it to the key file and print the copy for the other machine\n"
           "  add-key    add the key of such a copy (- is standard input)\n"
+          "  del-key    remove a key from the key file\n"
           "  embed      print a key as C, to build into a program\n\n"
           "  -h, --help     display this help and exit\n"
           "  -V, --version  output version information and exit\n\n"
@@ -293,7 +426,7 @@ int main(int argc, char **argv)
     if (!strcmp(cmd, "--help") || !strcmp(cmd, "-h")) { usage(stdout); return 0; }
     if (!strcmp(cmd, "--version") || !strcmp(cmd, "-V")) { printf("rushlight %s\nCopyright (c) 2026 David Walther.  ISC licence.\n", rushlight_version); return 0; }
     argc--; argv++;
-    if (!strcmp(cmd, "new-key") || !strcmp(cmd, "add-key")) {
+    if (!strcmp(cmd, "new-key") || !strcmp(cmd, "add-key") || !strcmp(cmd, "del-key")) {
         if (argc < 2 || (argv[1][0] == '-' && argv[1][1])) { usage(stderr); return 2; }
         arg = argv[1];
         argc--; argv++;
@@ -311,24 +444,30 @@ int main(int argc, char **argv)
     if (keyfile) snprintf(c.keyfile, sizeof c.keyfile, "%s", keyfile);
     if (!strcmp(cmd, "new-key")) return keys_new(c.keyfile, arg, server) ? 1 : 0;
     if (!strcmp(cmd, "add-key")) return keys_add(c.keyfile, arg) ? 1 : 0;
-
+    if (!strcmp(cmd, "del-key")) return keys_del(c.keyfile, arg) ? 1 : 0;
     if (!strcmp(cmd, "embed")) return keys_embed(c.keyfile, c.name) ? 1 : 0;
 
     c.serving = !strcmp(cmd, "serve");
     if (keys_read(c.keyfile, &kc) != 0) return 1;
     if (!c.serving) {
         struct keys_conf_key k;
+        memset(&k, 0, sizeof k);
         if (find_key(c.keyfile, NULL, c.name, &k) != 0) {
             say(c.name ? "no key of that name in %s" : "%s must hold exactly one key, or choose one with -n", c.keyfile);
+            keys_conf_free(&kc);
             return 1;
         }
+        if (!target && k.server[0]) {
+            static char target_buf[sizeof k.server];
+            memcpy(target_buf, k.server, sizeof target_buf);
+            target = target_buf;
+        }
         rush_wipe(&k, sizeof k);
-        if (!target && kc.server[0]) target = kc.server;
     }
+    keys_conf_free(&kc);
     if (!listen_arg || !target) { usage(stderr); return 2; }
     if (parse_addr(listen_arg, &c.listen) != 0) { say("-l %s: not ADDR:PORT", listen_arg); return 2; }
     if (parse_addr(target, &c.target) != 0) { say("-t %s: not HOST:PORT", target); return 2; }
-    keys_conf_free(&kc);
     signal(SIGPIPE, SIG_IGN);
     setvbuf(stderr, NULL, _IOLBF, 0);
     return run(&c);

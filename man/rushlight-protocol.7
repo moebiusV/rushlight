@@ -1,32 +1,27 @@
 .TH RUSHLIGHT\-PROTOCOL 7 "December 2026" "rushlight 0.2.0" "Protocols"
 .SH NAME
-rushlight\-protocol \- what goes over a rushlight connection, version 1
+rushlight\-protocol \- what goes over a rushlight connection, version 2
 .SH DESCRIPTION
 The two ends hold a 32 byte seed, named by an 8 byte key id.  Numbers are big endian.
 .SH HANDSHAKE
 .nf
-client to server   "RUSH" | 1 | key id (8) | step (8) | e_c (32)
-server to client   step (8) | e_s (32) | tag (16)
+client to server   "RUSH" | 2 | key id (8) | e_c (32)
+server to client   e_s (32) | tag (16)
 .fi
 .PP
-.I step
-is Unix time divided by 30.
 .IR e_c " and " e_s
 are X25519 public keys made for this connection alone.
 .PP
 .nf
-tk  = HMAC\-SHA256(seed, "rushlight v1 totp" | client's step)
-prk = HKDF\-Extract(salt = tk, ikm = X25519(own secret, other's public))
-h   = SHA256(the hello | the first 40 bytes of the reply)
+prk = HKDF\-Extract(salt = seed, ikm = X25519(own secret, other's public))
+h   = SHA256(the hello | e_s)
 c2s | s2c = HKDF\-Expand(prk, "rushlight v1" | h, 64)
 .fi
 .PP
-.I tk
-is a time\-based one\-time value at full width.  An all\-zero X25519 result is refused.
+An all\-zero X25519 result is refused.
 .I tag
-is the server's record 0, empty.  The server takes a client's step one step from its own clock at most; otherwise it
-still replies, so that the client can say how far off it is, and closes.  An unknown key id is answered with a
-random seed, so that the reply looks like any other.
+is the server's record 0, empty.  An unknown key id is answered with a random seed, so that the reply looks like any
+other.
 .PP
 The client's first record is a ping.  Until it opens, the server connects nowhere.
 .SH RECORDS
@@ -38,19 +33,21 @@ ChaCha20\-Poly1305 (RFC 8439).  The nonce is a counter of records in that direct
 authenticated.  The plaintext is a type byte and data, at most 16385 bytes:
 .TP
 .B 0
-data.
+data (\fBRUSH_REC_DATA\fR).
 .TP
 .B 1
-the end of this direction's data.  Nothing but pings follows.
+the end of this direction's data (\fBRUSH_REC_EOF\fR).  Nothing but pings follows.
 .TP
 .B 2
-ping: sent after 15 seconds with nothing else to send.
+ping (\fBRUSH_REC_PING\fR): sent after 15 seconds with nothing else to send.
 .PP
 A record that does not open, an unknown type, an end of the connection before record type 1, or 45 seconds of
 silence ends the connection as broken.
 .SH SECURITY
 A recorded session cannot be opened with a key stolen later, because the X25519 secrets are thrown away.  The hello
-shows the key id in the clear, so an observer can tell which key connects.
+shows the key id in the clear, so an observer can tell which key connects.  Use a distinct key for each server or
+service: the handshake binds no server name, so reusing a shared key across services would allow an active attacker to
+redirect a client from one service to another.
 .SH "SEE ALSO"
 .BR rushlight (1),
 .BR rushlight.h (3)

@@ -1,5 +1,15 @@
 2026-12-26  David Walther
 
+	* src/rushlight.h: protocol version 2.  No time step in the hello or the reply: the seed is the
+	salt of the key derivation.  RUSH_REC_DATA, RUSH_REC_EOF, RUSH_REC_PING.
+	* src/keys_conf.c: the key file parser, now written by hand; each key line may name its server;
+	the server line is gone.  grammar/, src/hbnf_conf.[ch], make regen-parsers: removed.
+	* src/keys.c, src/main.c: rushlight del-key; add-key from standard input; the key file must exist
+	and be private; a server for each key; limits on unproven connections, also for each address.
+	* src/pump.c, examples/, tests/, man/, README.md, HACKING, docs/: to match.
+
+2026-12-26  David Walther
+
 	Version 0.2.0.
 	* src/keys.c, src/main.c: rushlight embed, a key as a C header.
 	* examples/: a minimal client and server with the key built in, their Makefile and README; make check

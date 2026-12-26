@@ -4,9 +4,9 @@ Changing rushlight
 src/rushlight.h     the cryptography and the protocol; no input or output
 src/main.c          the commands, listening, the handshake of both ends
 src/pump.c          the two directions of a connection
-src/keys.c          the key file; src/keys_conf.c is its parser, generated
+src/keys.c          the key file management (new-key, add-key, del-key, embed)
+src/keys_conf.c     the key file parser (hand-written C99, wipes secrets)
 examples/           a client and a server with the key built in; make check builds and runs them
-grammar/keys.hbnf   the source of that parser:  make regen-parsers HBNF=... HBNF_TEMPLATES=...
 
 The code must compile as C99: no feature of C11 or later.  Test on an old compiler before a release.
 Keep the Makefile free of GNU make features.

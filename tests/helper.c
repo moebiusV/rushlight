@@ -1,6 +1,7 @@
 /*
  * helper.c -- what the end to end test needs:  helper echo PORT  echoes every connection until its end;
- * helper send PORT  sends standard input, says it is done, and prints what comes back (exit 1 if the connection is cut off).
+ * helper send PORT  sends standard input, says it is done, and prints what comes back (exit 1 if the connection is cut off);
+ * helper hold PORT  opens a TCP connection and waits until the server closes it (exit 0 when closed by peer).
  */
 #include <signal.h>
 #include <stdio.h>
@@ -46,6 +47,10 @@ int main(int argc, char **argv)
         }
     }
     if (connect(fd, (struct sockaddr *)&a, sizeof a) != 0) return 1;
+    if (!strcmp(argv[1], "hold")) {
+        while ((n = read(fd, b, sizeof b)) > 0) continue;
+        return 0;
+    }
     if (fork() == 0) {
         while ((n = read(0, b, sizeof b)) > 0) if (put(fd, b, n) != 0) break;
         shutdown(fd, SHUT_WR);

@@ -6,11 +6,11 @@
 #ifndef RECORD_H
 #define RECORD_H
 
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <rushlight.h>
-
-enum { DATA = 0, END = 1, PING = 2 };              /* the first byte of a record (rushlight-protocol(7)) */
 
 /* one record at a time: the type is at rec[RUSH_LEN], the data after it */
 static unsigned char rec[RUSH_LEN + RUSH_MAX_RECORD + RUSH_TAG];
@@ -31,7 +31,7 @@ static int put(int fd, const unsigned char *p, size_t n)
 static int send_record(int fd, RushSession *s, int type, size_t n)
 {
     rec[RUSH_LEN] = (unsigned char)type;
-    rush_seal(&s->send, rec, n + 1);
+    if (rush_seal(&s->send, rec, n + 1) != 0) return -1;
     return put(fd, rec, RUSH_LEN + n + 1 + RUSH_TAG);
 }
 
@@ -46,10 +46,17 @@ static long receive_record(int fd, RushSession *s)
 
 static int random32(unsigned char *p)
 {
-    FILE *f = fopen("/dev/urandom", "rb");
-    int ok = f && fread(p, 1, 32, f) == 32;
-    if (f) fclose(f);
-    return ok ? 0 : -1;
+    int fd = open("/dev/urandom", O_RDONLY);
+    size_t n = 32;
+    if (fd < 0) return -1;
+    while (n) {
+        ssize_t k = read(fd, p, n);
+        if (k < 0 && errno == EINTR) continue;
+        if (k <= 0) { close(fd); return -1; }
+        p += k; n -= (size_t)k;
+    }
+    close(fd);
+    return 0;
 }
 
 #endif
