@@ -52,6 +52,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "server: cannot listen on port %s\n", argv[1]);
         return 1;
     }
+    freeaddrinfo(a);
     signal(SIGPIPE, SIG_IGN);
     for (;;) {
         if ((fd = accept(ls, NULL, NULL)) < 0) continue;

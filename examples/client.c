@@ -37,6 +37,7 @@ int main(int argc, char **argv)
     if (getaddrinfo(argv[1], argv[2], &hints, &a) != 0) return fail("no such address");
     fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
     if (fd < 0 || connect(fd, a->ai_addr, a->ai_addrlen) != 0) return fail("cannot connect");
+    freeaddrinfo(a);
     if (random32(eph) != 0) return fail("no random bytes");
 
     rush_client_hello(&c, rush_key_id, rush_key_seed, (uint64_t)time(NULL), eph, hello);
