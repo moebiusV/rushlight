@@ -48,6 +48,13 @@ gives the plaintext length from a record's first bytes; the caller reads the res
 which leaves the plaintext at
 .IR rec " + " RUSH_LEN .
 .PP
+.BR "rushlight embed" ,
+in
+.BR rushlight (1),
+writes a key as a header, so that a program needs no key file; the client and server of
+.BR rushlight\-examples (7)
+use one.
+.PP
 The server must treat the client as unproven until the client's first record has opened.
 .SH "RETURN VALUE"
 .BR rush_client_finish :

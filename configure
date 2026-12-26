@@ -1,11 +1,11 @@
 #! /bin/sh
 # configure -- written by hand: an old box needs only sh, make and a C compiler.
 #
-#   ./configure [--prefix=DIR] [--bindir=DIR] [--includedir=DIR] [--mandir=DIR] [CC=...] [CFLAGS=...] [LDFLAGS=...]
+#   ./configure [--prefix=DIR] [--bindir=DIR] [--includedir=DIR] [--mandir=DIR] [--docdir=DIR] [CC=...] [CFLAGS=...] [LDFLAGS=...]
 set -e
 VERSION=0.1.2
 prefix=/usr/local
-bindir= includedir= mandir=
+bindir= includedir= mandir= docdir=
 CC=${CC:-cc}
 CFLAGS=${CFLAGS:--O2}
 LDFLAGS=${LDFLAGS:-}
@@ -15,6 +15,7 @@ for a in "$@"; do
     --bindir=*) bindir=${a#*=} ;;
     --includedir=*) includedir=${a#*=} ;;
     --mandir=*) mandir=${a#*=} ;;
+    --docdir=*) docdir=${a#*=} ;;
     CC=*) CC=${a#*=} ;;
     CFLAGS=*) CFLAGS=${a#*=} ;;
     LDFLAGS=*) LDFLAGS=${a#*=} ;;
@@ -25,6 +26,7 @@ done
 [ -n "$bindir" ] || bindir=$prefix/bin
 [ -n "$includedir" ] || includedir=$prefix/include
 [ -n "$mandir" ] || mandir=$prefix/share/man
+[ -n "$docdir" ] || docdir=$prefix/share/doc/rushlight
 srcdir=$(cd "$(dirname "$0")" && pwd)
 tmp=conftest.$$
 mkdir "$tmp"
@@ -83,6 +85,6 @@ int main(void) { return !EVP_chacha20_poly1305(); }' -lcrypto; then openssl=test
 
 sed -e "s|@VERSION@|$VERSION|g" -e "s|@CC@|$CC|g" -e "s|@CFLAGS@|$std $features $CFLAGS -Wall|g" -e "s|@LDFLAGS@|$LDFLAGS|g" \
     -e "s|@LIBS@|${LIBS:-}|g" -e "s|@RANDOM@|$random|g" -e "s|@OSSLTEST@|$openssl|g" \
-    -e "s|@prefix@|$prefix|g" -e "s|@bindir@|$bindir|g" -e "s|@includedir@|$includedir|g" -e "s|@mandir@|$mandir|g" \
+    -e "s|@prefix@|$prefix|g" -e "s|@bindir@|$bindir|g" -e "s|@includedir@|$includedir|g" -e "s|@mandir@|$mandir|g" -e "s|@docdir@|$docdir|g" \
     "$srcdir/Makefile.in" > Makefile
 echo "wrote Makefile"

@@ -4,8 +4,8 @@
 top=$(pwd)
 r=$top/rushlight h=$top/helper
 d=$(mktemp -d "${TMPDIR:-/tmp}/rushlight.XXXXXX") || exit 99
-pe= ps= pc= pc2= pl=
-trap 'kill $pe $ps $pc $pc2 $pl 2>/dev/null; rm -rf "$d"' 0
+pe= ps= pc= pc2= pl= es= ee= ec=
+trap 'kill $pe $ps $pc $pc2 $pl $es $ee $ec 2>/dev/null; rm -rf "$d"' 0
 base=$((20000 + $$ % 20000))
 pe_port=$base sv_port=$((base + 1)) cl_port=$((base + 2)) cl2_port=$((base + 3))
 fails=0 n=0
@@ -37,6 +37,20 @@ echo hello | $h send $cl2_port > "$d/out" 2>/dev/null; [ $? -ne 0 ]; ok $? "a wr
 [ ! -s "$d/out" ]; ok $? "and gets nothing"
 sleep 1
 grep 'refused a connection' "$d/serve.log" >/dev/null; ok $? "and is logged"
+
+# the examples, with the key built in, each against rushlight and both together
+ek=$top/embed_test.d/keys
+$r serve -l 127.0.0.1:$((base + 4)) -t 127.0.0.1:$pe_port -k "$ek" 2>"$d/serve2.log" & es=$!
+$top/test_server $((base + 5)) & ee=$!
+$r connect -l 127.0.0.1:$((base + 6)) -t 127.0.0.1:$((base + 5)) -k "$ek" 2>"$d/connect3.log" & ec=$!
+sleep 2
+echo built-in | $top/test_client 127.0.0.1 $((base + 4)) > "$d/out"; ok $? "a built-in key reaches rushlight serve"
+[ "$(cat "$d/out")" = built-in ]; ok $? "and brings the bytes back"
+echo other-way | $h send $((base + 6)) > "$d/out"; ok $? "rushlight connect reaches a built-in server"
+[ "$(cat "$d/out")" = other-way ]; ok $? "and brings the bytes back"
+echo both | $top/test_client 127.0.0.1 $((base + 5)) > "$d/out"; ok $? "the example client reaches the example server"
+[ "$(cat "$d/out")" = both ]; ok $? "and brings the bytes back"
+$r embed -k "$d/server.keys" -n nobody >/dev/null 2>&1; [ $? -ne 0 ]; ok $? "embed refuses a name that is not there"
 
 # a connection that is open when its key is removed is cut off
 (echo first; sleep 12; echo second) | $h send $cl_port > "$d/live" 2>/dev/null & pl=$!

@@ -8,7 +8,7 @@ You need sh, make and a C compiler that knows C99.  Nothing else.
     make check
     make install            (as root, or with --prefix under your home)
 
-configure takes --prefix, --bindir, --includedir, --mandir, CC=, CFLAGS= and LDFLAGS=.
+configure takes --prefix, --bindir, --includedir, --mandir, --docdir, CC=, CFLAGS= and LDFLAGS=.
 make check runs the RFC examples and a tunnel on this machine; if a modern OpenSSL is found it also compares
 the ciphers with it, which is the only use made of OpenSSL.
 

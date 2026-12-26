@@ -11,7 +11,7 @@ repo=https://github.com/moebiusV/rushlight/blob/main
     sed -e '/^## rushlight and stunnel$/,/^## How it works$/{/^## How it works$/!d;}' \
         -e 's|docs/img/|img/|g' \
         -e "s#](\(COPYING\|INSTALL\|HACKING\|NEWS\))#]($repo/\1)#g" \
-        -e "s#](\(man\|src\)/\([^)]*\))#]($repo/\1/\2)#g" \
+        -e "s#](\(man\|src\|examples\)/\([^)]*\))#]($repo/\1/\2)#g" \
         "$top/README.md"
 } > "$top/docs/index.md"
 echo "wrote docs/index.md"

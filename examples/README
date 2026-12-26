@@ -1,0 +1,13 @@
+A client and a server with the tunnel and its key built in.  Neither reads a key file.
+
+    rushlight new-key demo > demo.copy      (once, if you have no key yet)
+    make KEYARGS="-n demo"
+    ./server 7000 &
+    echo hello | ./client 127.0.0.1 7000    prints: hello
+
+In the source tree, build with:  make RUSHLIGHT=../rushlight includedir=../src
+
+The installed copy of this directory may not be writable: copy it somewhere of your own first.
+
+Either one works with rushlight itself at the other end, given the same key file.  See rushlight-examples(7).
+key.h and the two programs hold the secret: keep them to yourself.

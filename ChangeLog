@@ -1,5 +1,8 @@
 2026-12-26  David Walther
 
+	* src/keys.c, src/main.c: rushlight embed, a key as a C header.
+	* examples/: a minimal client and server with the key built in, their Makefile and README; make check
+	runs them.  man/rushlight-examples.7.  Makefile.in, configure: install them under docdir.
 	* README.md, docs/index.md: rushlight and stunnel compared.
 	* tools/mkpages.sh: the site gets the one sentence, not the section.
 

@@ -16,4 +16,7 @@ int keys_read(const char *path, struct keys_conf *c);
 int keys_new(const char *path, const char *name, const char *server);
 int keys_add(const char *path, const char *from);
 
+/* rushlight embed: the key of that name (NULL: the only key) as C, on standard output: 0, or -1 with a message */
+int keys_embed(const char *path, const char *name);
+
 #endif

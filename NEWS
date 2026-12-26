@@ -1,3 +1,7 @@
+rushlight 0.2.0 (not yet released)
+  rushlight embed writes a key as a C header, to build into a program that uses rushlight.h; A minimal client and server are installed
+  with the documents (rushlight-examples(7)).
+
 rushlight 0.1.2 (2026-12-22)
   Documents only: the README says what the single header gives a program.  The program is unchanged.
 

@@ -269,11 +269,13 @@ static void usage(FILE *f)
           "       rushlight connect -l ADDR:PORT [-t HOST:PORT] [-n NAME] [-k KEYFILE]\n"
           "       rushlight new-key NAME [-s HOST:PORT] [-k KEYFILE]\n"
           "       rushlight add-key FILE|- [-k KEYFILE]\n"
+          "       rushlight embed [-n NAME] [-k KEYFILE]\n"
           "An encrypted tunnel that needs no TLS library.\n\n"
           "  serve      take rushlight connections on -l and pass them on in the clear to -t\n"
           "  connect    take plain connections on -l and carry them to the serve at -t\n"
           "  new-key    make a key, add it to the key file and print the copy for the other machine\n"
-          "  add-key    add the key of such a copy (- is standard input)\n\n"
+          "  add-key    add the key of such a copy (- is standard input)\n"
+          "  embed      print a key as C, to build into a program\n\n"
           "  -h, --help     display this help and exit\n"
           "  -V, --version  output version information and exit\n\n"
           "See rushlight(1).  Report bugs at https://github.com/moebiusV/rushlight/issues\n", f);
@@ -295,7 +297,7 @@ int main(int argc, char **argv)
         if (argc < 2 || (argv[1][0] == '-' && argv[1][1])) { usage(stderr); return 2; }
         arg = argv[1];
         argc--; argv++;
-    } else if (strcmp(cmd, "serve") && strcmp(cmd, "connect")) { usage(stderr); return 2; }
+    } else if (strcmp(cmd, "serve") && strcmp(cmd, "connect") && strcmp(cmd, "embed")) { usage(stderr); return 2; }
     while ((opt = getopt(argc, argv, "l:t:k:n:s:")) != -1) {
         if (opt == 'l') listen_arg = optarg;
         else if (opt == 't') target = optarg;
@@ -309,6 +311,8 @@ int main(int argc, char **argv)
     if (keyfile) snprintf(c.keyfile, sizeof c.keyfile, "%s", keyfile);
     if (!strcmp(cmd, "new-key")) return keys_new(c.keyfile, arg, server) ? 1 : 0;
     if (!strcmp(cmd, "add-key")) return keys_add(c.keyfile, arg) ? 1 : 0;
+
+    if (!strcmp(cmd, "embed")) return keys_embed(c.keyfile, c.name) ? 1 : 0;
 
     c.serving = !strcmp(cmd, "serve");
     if (keys_read(c.keyfile, &kc) != 0) return 1;

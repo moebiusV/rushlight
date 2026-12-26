@@ -121,6 +121,17 @@ int main(void)
 }
 ```
 
+The key can be built in too, so that the program reads no key file:
+
+```sh
+(umask 077; rushlight embed -n laptop > key.h)
+```
+
+[`examples/client.c`](examples/client.c) and [`examples/server.c`](examples/server.c) are a minimal client and server
+built this way. They talk to each other, or to `rushlight serve` and `rushlight connect`. `make install` puts them,
+with a Makefile, under `share/doc/rushlight/examples`; see [rushlight-examples(7)](man/rushlight-examples.7).
+Anyone who can read such a program has its key.
+
 See [rushlight.h(3)](man/rushlight.h.3).
 
 ## How it is tested

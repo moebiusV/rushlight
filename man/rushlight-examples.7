@@ -1,0 +1,78 @@
+.TH RUSHLIGHT-EXAMPLES 7 "December 2026" "rushlight 0.1.2" "Miscellaneous"
+.SH NAME
+rushlight\-examples \- a minimal client and server with the key built in
+.SH SYNOPSIS
+.B make
+.RB [ KEYARGS="\-n
+.IB NAME """]"
+.br
+.BI "./server " PORT
+.br
+.BI "./client " "HOST PORT"
+.SH DESCRIPTION
+The directory
+.I examples
+of the source, installed as
+.IR PREFIX/share/doc/rushlight/examples ,
+holds two programs that use
+.BR rushlight.h (3)
+and a key header made by
+.B rushlight embed
+(see
+.BR rushlight (1)).
+Neither reads a key file.
+.TP
+.I client.c
+sends its standard input, at most 16 KiB, and writes the answer to standard output.
+.TP
+.I server.c
+listens on 127.0.0.1 only and sends each connection its own bytes back, one connection at a time.  A peer that is
+silent for 40 seconds is dropped.
+.TP
+.I record.h
+what the two share: reading and writing records, and random bytes.
+.TP
+.I Makefile
+makes
+.I key.h
+from your key file when it is not there, then the two programs.
+.SH BUILDING
+Copy the directory somewhere you can write, then:
+.PP
+.nf
+    rushlight new\-key demo > demo.copy
+    make KEYARGS="\-n demo"
+    ./server 7000 &
+    echo hello | ./client 127.0.0.1 7000
+.fi
+.PP
+Give
+.B includedir=
+if
+.I rushlight.h
+is not in
+.IR /usr/local/include ,
+and
+.B RUSHLIGHT=
+if
+.B rushlight
+is not on the path.  To change the key, remove
+.I key.h
+and build again.
+.SH "WITH RUSHLIGHT AT THE OTHER END"
+.B client
+can talk to
+.BR "rushlight serve" ,
+and
+.B rushlight connect
+can talk to
+.BR server ,
+when both have the same key.
+.SH SECURITY
+.I key.h
+and both programs hold the secret; the Makefile writes them for their owner alone.  Anyone who can read one can use
+the key.  The programs are examples: they are not hardened servers.
+.SH "SEE ALSO"
+.BR rushlight (1),
+.BR rushlight.h (3),
+.BR rushlight\-protocol (7)

@@ -3,9 +3,17 @@ rushlight
 test_vectors
 test_ossl
 helper
+test_client
+test_server
+embed_test.d/
+examples/client
+examples/server
+examples/key.h
+tmp/
 fuzz_rushlight
 Makefile
 *.tar.gz
 *.tmp
 conftest.*
 crash-*
+!examples/Makefile

@@ -178,3 +178,39 @@ int keys_add(const char *path, const char *from)
     keys_conf_free(&in);
     return rc;
 }
+
+static void c_bytes(const char *what, const char *size, const unsigned char *b, size_t n)
+{
+    size_t i;
+    printf("static const unsigned char %s[%s] = {", what, size);
+    for (i = 0; i < n; i++) printf("%s0x%02x,", i % 8 ? " " : "\n    ", b[i]);
+    printf("\n};\n");
+}
+
+int keys_embed(const char *path, const char *name)
+{
+    struct keys_conf c;
+    const struct keys_conf_key *k = NULL;
+    size_t i;
+    int rc = -1;
+    if (keys_read(path, &c) != 0) goto done;
+    for (i = 0; i < c.nkeys && !k; i++)
+        if (name ? !strcmp(c.keys[i].name, name) : c.nkeys == 1) k = &c.keys[i];
+    if (!k) {
+        if (name) fprintf(stderr, "rushlight: no key of that name in %s\n", path);
+        else fprintf(stderr, "rushlight: %s must hold exactly one key, or choose one with -n\n", path);
+        goto done;
+    }
+    if (c.server[0] && !plain_server(c.server)) { fprintf(stderr, "rushlight: %s: the server line is not HOST:PORT\n", path); goto done; }
+    printf("/* the rushlight key \"%s\", made by rushlight embed: keep this file, and every program built with it, secret */\n", k->name);
+    printf("#ifndef RUSH_EMBEDDED_KEY_H\n#define RUSH_EMBEDDED_KEY_H\n\n");
+    c_bytes("rush_key_id", "8", k->id, sizeof k->id);
+    c_bytes("rush_key_seed", "32", k->secret, sizeof k->secret);
+    if (c.server[0]) printf("static const char rush_key_server[] = \"%s\";\n", c.server);
+    printf("\n#endif\n");
+    if (fflush(stdout) != 0) { fputs("rushlight: cannot write the key\n", stderr); goto done; }
+    rc = 0;
+done:
+    keys_conf_free(&c);
+    return rc;
+}

@@ -8,12 +8,14 @@ prefix = @prefix@
 bindir = @bindir@
 includedir = @includedir@
 mandir = @mandir@
+docdir = @docdir@
 DESTDIR =
 FUZZTIME = 60
 
 OBJS = main.o keys.o pump.o keys_conf.o hbnf_conf.o random_@RANDOM@.o
 HDRS = src/rushlight.h src/keys.h src/keys_conf.h src/hbnf_conf.h src/pump.h src/random.h src/version.h
-TESTPROGS = test_vectors helper @OSSLTEST@
+TESTPROGS = test_vectors helper test_client @OSSLTEST@
+EXAMPLES = README client.c server.c record.h
 
 all: rushlight
 
@@ -44,6 +46,15 @@ test_ossl: tests/test_ossl.c src/rushlight.h
 helper: tests/helper.c
 	$(CC) $(CFLAGS) $(LDFLAGS) -o helper tests/helper.c $(LIBS)
 
+# the examples, built with a key of their own as a user would; one rule makes both
+test_client: examples/client.c examples/server.c examples/record.h src/rushlight.h rushlight
+	rm -rf embed_test.d
+	mkdir embed_test.d
+	./rushlight new-key embed -k embed_test.d/keys >/dev/null 2>&1
+	./rushlight embed -k embed_test.d/keys > embed_test.d/key.h
+	$(CC) $(CFLAGS) $(LDFLAGS) -Isrc -Iembed_test.d -o test_client examples/client.c $(LIBS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -Isrc -Iembed_test.d -o test_server examples/server.c $(LIBS)
+
 check: rushlight $(TESTPROGS)
 	./test_vectors
 	@if [ -n "@OSSLTEST@" ]; then ./test_ossl; fi
@@ -59,7 +70,7 @@ regen-parsers:
 	HBNF="$(HBNF)" HBNF_TEMPLATES="$(HBNF_TEMPLATES)" sh grammar/regen.sh
 
 install: rushlight
-	mkdir -p $(DESTDIR)$(bindir) $(DESTDIR)$(includedir) $(DESTDIR)$(mandir)/man1 $(DESTDIR)$(mandir)/man3 $(DESTDIR)$(mandir)/man5 $(DESTDIR)$(mandir)/man7
+	mkdir -p $(DESTDIR)$(bindir) $(DESTDIR)$(includedir) $(DESTDIR)$(mandir)/man1 $(DESTDIR)$(mandir)/man3 $(DESTDIR)$(mandir)/man5 $(DESTDIR)$(mandir)/man7 $(DESTDIR)$(docdir)/examples
 	cp rushlight $(DESTDIR)$(bindir)/rushlight
 	chmod 755 $(DESTDIR)$(bindir)/rushlight
 	cp src/rushlight.h $(DESTDIR)$(includedir)/rushlight.h
@@ -67,24 +78,34 @@ install: rushlight
 	cp man/rushlight.h.3 $(DESTDIR)$(mandir)/man3/rushlight.h.3
 	cp man/rushlight-keys.5 $(DESTDIR)$(mandir)/man5/rushlight-keys.5
 	cp man/rushlight-protocol.7 $(DESTDIR)$(mandir)/man7/rushlight-protocol.7
+	cp man/rushlight-examples.7 $(DESTDIR)$(mandir)/man7/rushlight-examples.7
+	for f in $(EXAMPLES); do cp examples/$$f $(DESTDIR)$(docdir)/examples/$$f || exit 1; done
+	sed -e 's|^includedir = .*|includedir = $(includedir)|' examples/Makefile > $(DESTDIR)$(docdir)/examples/Makefile
 
 uninstall:
 	rm -f $(DESTDIR)$(bindir)/rushlight $(DESTDIR)$(includedir)/rushlight.h $(DESTDIR)$(mandir)/man1/rushlight.1
 	rm -f $(DESTDIR)$(mandir)/man3/rushlight.h.3 $(DESTDIR)$(mandir)/man5/rushlight-keys.5 $(DESTDIR)$(mandir)/man7/rushlight-protocol.7
+	rm -f $(DESTDIR)$(mandir)/man7/rushlight-examples.7
+	for f in $(EXAMPLES) Makefile; do rm -f $(DESTDIR)$(docdir)/examples/$$f; done
+	-rmdir $(DESTDIR)$(docdir)/examples $(DESTDIR)$(docdir)
 
 clean:
-	rm -f rushlight test_vectors test_ossl helper fuzz_rushlight *.o
+	rm -f rushlight test_vectors test_ossl helper fuzz_rushlight test_client test_server *.o
+	rm -f examples/client examples/server examples/key.h.tmp
+	rm -rf embed_test.d
 
 distclean: clean
+	rm -f examples/key.h
 	rm -f Makefile rushlight-$(VERSION).tar.gz
 
-DISTFILES = AUTHORS COPYING ChangeLog HACKING INSTALL Makefile.in NEWS README.md configure docs grammar man src tests tools
+DISTFILES = AUTHORS COPYING ChangeLog HACKING INSTALL Makefile.in NEWS README.md configure docs examples grammar man src tests tools
 
 dist:
 	grep '"$(VERSION)"' src/version.h >/dev/null
 	rm -rf rushlight-$(VERSION)
 	mkdir rushlight-$(VERSION)
 	cp -R $(DISTFILES) rushlight-$(VERSION)/
+	cd rushlight-$(VERSION)/examples && rm -f client server key.h key.h.tmp
 	tar cf - rushlight-$(VERSION) | gzip -9 > rushlight-$(VERSION).tar.gz
 	rm -rf rushlight-$(VERSION)
 
