@@ -1,3 +1,10 @@
+rushlight 0.3.0 (2026-12-26)
+  Not compatible with 0.2.0: upgrade both ends together.  The protocol is version 2, and a key file with a server line is refused: move
+  the address to the end of its key line.  The key file must exist and be mode 0600.
+  The clocks of the two ends no longer matter.  Each key may name its own server.  rushlight del-key removes a key; add-key reads
+  standard input when given -.  At most 2 unproven connections from one address, 16 in all.
+  In rushlight.h the handshake calls no longer take the time.
+
 rushlight 0.2.0 (2026-12-26)
   rushlight embed writes a key as a C header, to build into a program that uses rushlight.h.  A minimal client and server are installed
   with the documents (rushlight-examples(7)).

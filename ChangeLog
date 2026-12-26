@@ -1,5 +1,6 @@
 2026-12-26  David Walther
 
+	Version 0.3.0.
 	* src/rushlight.h: protocol version 2.  No time step in the hello or the reply: the seed is the
 	salt of the key derivation.  RUSH_REC_DATA, RUSH_REC_EOF, RUSH_REC_PING.
 	* src/keys_conf.c: the key file parser, now written by hand; each key line may name its server;
