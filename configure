@@ -70,7 +70,12 @@ done
 echo "checking for the feature macros... ${features:-none needed} ${LIBS:-}"
 
 printf 'checking for random bytes... '
-if try "$std $features -Werror" '#include <stdlib.h>
+# arc4random is RC4 on some older systems, so it is used only where it is known not to be: OpenBSD 5.5 and later
+if try "$std $features -Werror" '#include <sys/param.h>
+#include <stdlib.h>
+#if !defined(OpenBSD) || OpenBSD < 201405
+#error not an arc4random to trust
+#endif
 int main(void) { char b[4]; arc4random_buf(b, 4); return 0; }'; then random=arc4
 elif try "$std $features -Werror" '#include <unistd.h>
 #include <sys/types.h>

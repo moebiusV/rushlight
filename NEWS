@@ -1,3 +1,7 @@
+rushlight 0.3.1 (not yet released)
+  The limit of 2 unproven connections now counts an IPv6 /64 as one address.  arc4random is used only on OpenBSD 5.5 and later, since it
+  is RC4 on some older systems.  The key file's permissions are checked on the file that is read, not on its name.
+
 rushlight 0.3.0 (2026-12-26)
   Not compatible with 0.2.0: upgrade both ends together.  The protocol is version 2, and a key file with a server line is refused: move
   the address to the end of its key line.  The key file must exist and be mode 0600.

@@ -179,7 +179,7 @@ static void extract_peer_ip(const struct sockaddr_storage *ss, struct peer_ip *o
             memcpy(out->addr, sin6->sin6_addr.s6_addr + 12, 4);
         } else {
             out->family = AF_INET6;
-            memcpy(out->addr, sin6->sin6_addr.s6_addr, 16);
+            memcpy(out->addr, sin6->sin6_addr.s6_addr, 8);     /* one client usually has a whole /64 */
         }
     }
 }

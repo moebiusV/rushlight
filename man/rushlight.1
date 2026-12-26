@@ -106,7 +106,7 @@ or
 .BR rushlight\-keys (5).
 .SH LIMITS
 A process for each connection: 64 at once, 16 that have not yet proven a key, and at most 2 unproven from any one
-address.  The handshake must be done in 5 seconds.  A keepalive goes every 15 seconds, and 45 seconds of silence ends a
+address (an IPv6 /64 counts as one).  The handshake must be done in 5 seconds.  A keepalive goes every 15 seconds, and 45 seconds of silence ends a
 connection.
 .SH SECURITY
 rushlight is lightweight: it is meant for simple jobs that need some security.  What the tunnel carries reaches the service at

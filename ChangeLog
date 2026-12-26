@@ -1,5 +1,12 @@
 2026-12-26  David Walther
 
+	* configure: arc4random only on OpenBSD 5.5 and later.
+	* src/main.c: count an IPv6 /64 as one address.
+	* src/keys.c: open the key file once and check what was opened.
+	* man/rushlight.1, README.md, docs/index.md, NEWS: to match.
+
+2026-12-26  David Walther
+
 	Version 0.3.0.
 	* src/rushlight.h: protocol version 2.  No time step in the hello or the reply: the seed is the
 	salt of the key derivation.  RUSH_REC_DATA, RUSH_REC_EOF, RUSH_REC_PING.

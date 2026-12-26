@@ -149,7 +149,7 @@ Not tested on big-endian or 32-bit hosts.
 
 ## Limits
 
-- 64 connections at once, 16 of them not yet proven (at most 2 per address).
+- 64 connections at once, 16 of them not yet proven (at most 2 per address; an IPv6 /64 counts as one).
 - A key is as safe as the machine that holds it: the file must be mode 0600, not encrypted.
 - The service sees every connection come from `rushlight`, not from the client's address.
 - The key id goes in the clear, so an observer can tell which key is connecting.

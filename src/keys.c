@@ -41,30 +41,34 @@ static int check_private(const char *path, const struct stat *st)
     return 0;
 }
 
-int keys_read(const char *path, struct keys_conf *c)
+/* open the key file and check the file that was opened, not the name, which may by then be another file.
+ * NULL with errno ENOENT and nothing printed when there is none and missing_ok. */
+static FILE *open_private(const char *path, struct stat *st, int missing_ok)
 {
-    struct stat st;
-    keys_conf_init(c);
-    if (stat(path, &st) != 0) {
+    FILE *f = fopen(path, "r");
+    if (f && fstat(fileno(f), st) == 0) {
+        if (check_private(path, st) == 0) return f;
+        errno = EACCES;
+    } else if (f || !(missing_ok && errno == ENOENT)) {
         fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno));
-        return -1;
     }
-    if (check_private(path, &st) != 0) return -1;
-    return keys_conf_parse(path, c);
+    if (f) fclose(f);
+    return NULL;
 }
 
-static int keys_read_or_empty(const char *path, struct keys_conf *c)
+static int read_keys(const char *path, struct keys_conf *c, int missing_ok)
 {
     struct stat st;
+    FILE *f;
+    int rc;
     keys_conf_init(c);
-    if (stat(path, &st) != 0) {
-        if (errno == ENOENT) return 0;
-        fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno));
-        return -1;
-    }
-    if (check_private(path, &st) != 0) return -1;
-    return keys_conf_parse(path, c);
+    if (!(f = open_private(path, &st, missing_ok))) return missing_ok && errno == ENOENT ? 0 : -1;
+    rc = keys_conf_parse_stream(f, path, c);
+    fclose(f);
+    return rc;
 }
+
+int keys_read(const char *path, struct keys_conf *c) { return read_keys(path, c, 0); }
 
 static void hex(const unsigned char *b, size_t n, char *out)
 {
@@ -100,17 +104,21 @@ static int append_replace(const char *path, const char *more)
 {
     char tmp[PATH_CAP + 8], buf[4096], last = '\n';
     struct stat st;
-    int have = stat(path, &st) == 0, in = -1, out = -1, ok = 0;
+    FILE *old = open_private(path, &st, 1);
+    int have = old != NULL, out = -1, ok = 0;
     size_t mlen = strlen(more);
     ssize_t n;
 
-    if (have && check_private(path, &st) != 0) return -1;
+    if (!old && errno != ENOENT) return -1;
     snprintf(tmp, sizeof tmp, "%s.XXXXXX", path);
-    if ((out = mkstemp(tmp)) < 0) { fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno)); return -1; }
+    if ((out = mkstemp(tmp)) < 0) {
+        fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno));
+        if (old) fclose(old);
+        return -1;
+    }
     if (fchmod(out, 0600) != 0) goto done;
     if (have) {
-        if ((in = open(path, O_RDONLY)) < 0) goto done;
-        while ((n = read(in, buf, sizeof buf)) > 0) {
+        while ((n = read(fileno(old), buf, sizeof buf)) > 0) {
             if (write(out, buf, (size_t)n) != n) goto done;
             last = buf[n - 1];
         }
@@ -125,7 +133,7 @@ static int append_replace(const char *path, const char *more)
     ok = 1;
 done:
     if (!ok) { fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno)); unlink(tmp); }
-    if (in >= 0) close(in);
+    if (old) fclose(old);
     if (out >= 0) close(out);
     rush_wipe(buf, sizeof buf);
     return ok ? 0 : -1;
@@ -162,7 +170,7 @@ static int add_keys(const char *path, const struct keys_conf_key *keys, size_t n
     if (nkeys > (size_t)-1 / 512) { fputs("rushlight: out of memory\n", stderr); return -1; }
     make_parents(path);
     if ((lock = lock_keys(path)) < 0) { fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno)); return -1; }
-    if (keys_read_or_empty(path, &have) != 0) {
+    if (read_keys(path, &have, 1) != 0) {
         fprintf(stderr, "rushlight: %s is not a good key file; nothing was added\n", path);
         goto done;
     }
@@ -288,15 +296,15 @@ int keys_del(const char *path, const char *name)
     if (strlen(path) >= PATH_CAP) { fputs("rushlight: the name of the key file is too long\n", stderr); return -1; }
     keys_conf_init(&have);
     if ((lock = lock_keys(path)) < 0) { fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno)); return -1; }
-    if (stat(path, &st) != 0) { fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno)); goto done; }
-    if (keys_read(path, &have) != 0) goto done;
+    if (!(in = open_private(path, &st, 0))) goto done;
+    if (keys_conf_parse_stream(in, path, &have) != 0) goto done;
+    rewind(in);
     for (i = 0; i < have.nkeys; i++)
         if (!strcmp(have.keys[i].name, name)) { found = 1; break; }
     if (!found) {
         fprintf(stderr, "rushlight: no key named \"%s\" in %s\n", name, path);
         goto done;
     }
-    if (!(in = fopen(path, "r"))) { fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno)); goto done; }
     snprintf(tmp, sizeof tmp, "%s.XXXXXX", path);
     if ((out = mkstemp(tmp)) < 0) { fprintf(stderr, "rushlight: %s: %s\n", path, strerror(errno)); goto done; }
     if (fchmod(out, 0600) != 0) goto done;
