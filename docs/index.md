@@ -32,7 +32,7 @@ a complete lightweight encryption, handshake and key exchange for basic use case
 | can build or install a current TLS library | **TLS** (stunnel, or your server's own) |
 | has a C compiler but neither of those, or you cannot run `sshd` there | **rushlight** |
 
-**How lightweight?**  2,000 times smaller than OpenSSL, which stunnel needs.
+**How lightweight?**  1,000 times smaller than OpenSSL, which stunnel needs.
 
 ## Quick start
 
