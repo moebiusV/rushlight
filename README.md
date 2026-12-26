@@ -27,6 +27,9 @@ a complete lightweight encryption, handshake and key exchange for basic use case
 | can build or install a current TLS library | **TLS** (stunnel, or your server's own) |
 | has a C compiler but neither of those, or you cannot run `sshd` there | **rushlight** |
 
+**Why not stunnel?**  stunnel is TLS, and TLS means OpenSSL, which the old box may not be able to build;
+rushlight needs only a C compiler, and in return it talks only to another rushlight.
+
 ## Quick start
 
 On the old machine, in front of a service that listens on `127.0.0.1:80`:
@@ -56,6 +59,24 @@ so there is nothing else to type.
 - **Recorded traffic stays closed** even if a key is stolen later.
 - **Small.** One program, one process per connection, no threads, no daemon framework, no configuration but the
   key file.
+
+## rushlight and stunnel
+
+| | stunnel | rushlight |
+|---|---|---|
+| protocol | TLS: the other end can be any TLS client or server (a browser, a mail client, curl) | its own: the other end must be rushlight |
+| needs | OpenSSL, and a system that can build a current one | a C99 compiler and libc |
+| who is let in | X.509 certificates, or pre-shared keys | a 256-bit shared key for each client, one line in a file |
+| ciphers | negotiated from many | one fixed set, nothing to negotiate |
+| configuration | `stunnel.conf`, many options | the command line and the key file |
+| clocks | matter for certificate dates | must agree to within 30 to 60 seconds |
+| in your own program | no: it is a program, and to build TLS in you link a TLS library | one header, about 500 lines |
+
+**Is the header better than stunnel?**  Not in general; it does a different job.  stunnel is not something you
+compile into a program, so the header's real rival is a TLS library.  The header is the better choice when both
+ends are yours and you cannot have, or do not want, that library: it is one file that a person can read in an
+evening, with no dependency and no build system.  TLS is the better choice whenever the other end is not yours,
+or you need certificates.
 
 ## How it works
 
