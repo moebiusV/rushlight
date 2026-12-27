@@ -1,4 +1,5 @@
 rushlight 0.3.1 (not yet released)
+  configure accepts the standard options that a packager's tools pass, so it builds under abuild and the like.
   The limit of 2 unproven connections now counts an IPv6 /64 as one address.  arc4random is used only on OpenBSD 5.5 and later, since it
   is RC4 on some older systems.  The key file's permissions are checked on the file that is read, not on its name.
   Secrets from the key file no longer pass through stdio buffers, a change to it is synced to the directory too, and it may be at most

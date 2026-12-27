@@ -1,5 +1,10 @@
 2026-12-26  David Walther
 
+	* configure: accept the standard options of an autoconf configure (--build, --host, --libdir,
+	--sysconfdir and the rest), CPPFLAGS and LIBS; use HOST-gcc for a cross build.
+
+2026-12-26  David Walther
+
 	* src/sandbox.h, src/sandbox_openbsd.c, src/sandbox_none.c: pledge and unveil on OpenBSD.
 	* src/main.c, configure, Makefile.in, man/rushlight.1, HACKING, NEWS: use them.
 

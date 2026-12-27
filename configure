@@ -1,12 +1,14 @@
 #! /bin/sh
 # configure -- written by hand: an old box needs only sh, make and a C compiler.
 #
-#   ./configure [--prefix=DIR] [--bindir=DIR] [--includedir=DIR] [--mandir=DIR] [--docdir=DIR] [CC=...] [CFLAGS=...] [LDFLAGS=...]
+#   ./configure [--prefix=DIR] [--bindir=DIR] [--libdir=DIR] [--includedir=DIR] [--mandir=DIR] [--docdir=DIR] [CC=...] [CFLAGS=...] [LDFLAGS=...]
+#   The other standard options of an autoconf configure are accepted and have no effect, so that a packager's usual call works.
 set -e
 VERSION=0.3.0
 prefix=/usr/local
-bindir= includedir= mandir= docdir=
-CC=${CC:-cc}
+bindir= libdir= includedir= mandir= docdir= build= host=
+cc_given=${CC:-}
+CPPFLAGS=${CPPFLAGS:-}
 CFLAGS=${CFLAGS:--O2}
 LDFLAGS=${LDFLAGS:-}
 for a in "$@"; do
@@ -16,14 +18,32 @@ for a in "$@"; do
     --includedir=*) includedir=${a#*=} ;;
     --mandir=*) mandir=${a#*=} ;;
     --docdir=*) docdir=${a#*=} ;;
-    CC=*) CC=${a#*=} ;;
+    --libdir=*) libdir=${a#*=} ;;
+    --build=*) build=${a#*=} ;;
+    --host=*) host=${a#*=} ;;
+    CPPFLAGS=*) CPPFLAGS=${a#*=} ;;
+    LIBS=*) userlibs=${a#*=} ;;
+    CC=*) cc_given=${a#*=} ;;
     CFLAGS=*) CFLAGS=${a#*=} ;;
     LDFLAGS=*) LDFLAGS=${a#*=} ;;
-    -h|--help) sed -n '2,4p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,5p' "$0"; exit 0 ;;
+    -V|--version) echo "rushlight configure $VERSION"; exit 0 ;;
+    # standard options with nothing here to apply to
+    --target=*|--program-prefix=*|--program-suffix=*|--program-transform-name=*|--exec-prefix=*|--sbindir=*|--libexecdir=*) ;;
+    --sysconfdir=*|--sharedstatedir=*|--localstatedir=*|--runstatedir=*|--datarootdir=*|--datadir=*|--infodir=*|--localedir=*) ;;
+    --oldincludedir=*|--htmldir=*|--dvidir=*|--pdfdir=*|--psdir=*|--srcdir=*|--cache-file=*) ;;
+    --enable-*|--disable-*|--with-*|--without-*) ;;
+    -q|--quiet|--silent|-C|--config-cache|-n|--no-create) ;;
     *) echo "configure: unknown argument $a" >&2; exit 1 ;;
     esac
 done
+# a cross build names the compiler for its host, unless CC was given
+if [ -n "$cc_given" ]; then CC=$cc_given
+elif [ -n "$host" ] && [ "$host" != "$build" ] && command -v "$host-gcc" >/dev/null 2>&1; then CC=$host-gcc
+else CC=cc; fi
+CFLAGS="$CFLAGS${CPPFLAGS:+ $CPPFLAGS}"
 [ -n "$bindir" ] || bindir=$prefix/bin
+[ -n "$libdir" ] || libdir=$prefix/lib
 [ -n "$includedir" ] || includedir=$prefix/include
 [ -n "$mandir" ] || mandir=$prefix/share/man
 [ -n "$docdir" ] || docdir=$prefix/share/doc/rushlight
@@ -60,11 +80,12 @@ posix='#include <stdlib.h>
 int main(void) { struct addrinfo h; struct timespec t; char n[8] = "XXXXXX"; memset(&h, 0, sizeof h);
   clock_gettime(CLOCK_MONOTONIC, &t); (void)fchmod(0, 0600); (void)mkstemp(n); (void)fsync(0); (void)fchown(0, 0, 0); return (int)h.ai_family; }'
 features=none
+LIBS=${userlibs:-}
 for f in "" "-D_DEFAULT_SOURCE" "-D_XOPEN_SOURCE=700 -D_DEFAULT_SOURCE" "-D_GNU_SOURCE"; do
     # -Werror=implicit-function-declaration is not known to every compiler: -Wall and a search of its output instead
     printf '%s\n' "$posix" > "$tmp/t.c"
     if $CC $std $f -Wall $CFLAGS $LDFLAGS -o "$tmp/t" "$tmp/t.c" >"$tmp/log" 2>&1 && ! grep 'implicit' "$tmp/log" >/dev/null; then features=$f; break; fi
-    if $CC $std $f -Wall $CFLAGS $LDFLAGS -o "$tmp/t" "$tmp/t.c" -lrt >"$tmp/log" 2>&1 && ! grep 'implicit' "$tmp/log" >/dev/null; then features=$f; LIBS=-lrt; break; fi
+    if $CC $std $f -Wall $CFLAGS $LDFLAGS -o "$tmp/t" "$tmp/t.c" -lrt $LIBS >"$tmp/log" 2>&1 && ! grep 'implicit' "$tmp/log" >/dev/null; then features=$f; LIBS="-lrt $LIBS"; break; fi
 done
 [ "$features" != none ] || { cat "$tmp/log" >&2; echo "configure: this system lacks something POSIX" >&2; exit 1; }
 echo "checking for the feature macros... ${features:-none needed} ${LIBS:-}"
