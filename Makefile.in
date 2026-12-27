@@ -35,9 +35,9 @@ librushlight.a: $(LIBOBJS)
 librushlight.so.1: $(PICOBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -shared -Wl,-soname,librushlight.so.1 -o librushlight.so.1 $(PICOBJS) $(LIBS)
 link.o: src/link.c $(HDRS)
-	$(CC) $(CFLAGS) -c -o link.o src/link.c
+	$(CC) $(CFLAGS) -DRUSH_DECL -c -o link.o src/link.c
 link.pic.o: src/link.c $(HDRS)
-	$(CC) $(CFLAGS) -fPIC -c -o link.pic.o src/link.c
+	$(CC) $(CFLAGS) -fPIC -DRUSH_DECL -c -o link.pic.o src/link.c
 librushlight.o: src/librushlight.c src/rushlight.h
 	$(CC) $(CFLAGS) -DRUSH_IMPL -c -o librushlight.o src/librushlight.c
 librushlight.pic.o: src/librushlight.c src/rushlight.h
@@ -46,11 +46,11 @@ random.pic.o: src/random_@RANDOM@.c src/random.h
 	$(CC) $(CFLAGS) -fPIC -c -o random.pic.o src/random_@RANDOM@.c
 
 main.o: src/main.c $(HDRS)
-	$(CC) $(CFLAGS) -c -o main.o src/main.c
+	$(CC) $(CFLAGS) -DRUSH_DECL -c -o main.o src/main.c
 keys.o: src/keys.c $(HDRS)
-	$(CC) $(CFLAGS) -c -o keys.o src/keys.c
+	$(CC) $(CFLAGS) -DRUSH_DECL -c -o keys.o src/keys.c
 keys_conf.o: src/keys_conf.c $(HDRS)
-	$(CC) $(CFLAGS) -c -o keys_conf.o src/keys_conf.c
+	$(CC) $(CFLAGS) -DRUSH_DECL -c -o keys_conf.o src/keys_conf.c
 random_arc4.o: src/random_arc4.c src/random.h
 	$(CC) $(CFLAGS) -c -o random_arc4.o src/random_arc4.c
 random_getentropy.o: src/random_getentropy.c src/random.h
