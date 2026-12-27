@@ -21,7 +21,7 @@ It is for machines that cannot build a modern TLS stack. A C99 compiler, `make` 
 
 </div>
 
-**rushlight lets you incorporate secure tunnels into your program as a single header file, about 500 lines of code:
+**rushlight lets you incorporate secure tunnels into your program as a single header file, about 700 lines of code:
 a complete lightweight encryption, handshake and key exchange for basic use cases.**  Adding it to your C program is
 one `#include` line, with nothing to link.  See [The header](#the-header).
 
@@ -52,7 +52,8 @@ rushlight add-key laptop.key && rm laptop.key
 rushlight connect -l 127.0.0.1:8080
 ```
 
-`http://127.0.0.1:8080` is now the old machine's service. `add-key` took the server's address from the key file,
+`http://127.0.0.1:8080` is now the old machine's service. `connect` is one tunnel: it carries one connection at a
+time, and the next one waits. It can listen on a Unix socket only you can open (`-l ~/box.sock`). `add-key` took the server's address from the key file,
 so there is nothing else to type.
 
 ## What you get
@@ -79,6 +80,9 @@ so there is nothing else to type.
 The whole protocol is written down in [rushlight-protocol(7)](https://github.com/moebiusV/rushlight/blob/main/man/rushlight-protocol.7).
 
 ## The header
+
+For whole tunnels there is also a library, `librushlight`: each tunnel is an object with a non-blocking step, so one
+program can run as many as it likes (`pkg-config --cflags --libs rushlight`, [rushlight-link.h(3)](https://github.com/moebiusV/rushlight/blob/main/man/rushlight-link.h.3)).
 
 [`src/rushlight.h`](https://github.com/moebiusV/rushlight/blob/main/src/rushlight.h) is all of the cryptography and the protocol in one file, for a program that
 wants to build it in. It does no input or output and reads no clock and no random source: you give it the random bytes.
@@ -135,11 +139,11 @@ See [rushlight.h(3)](https://github.com/moebiusV/rushlight/blob/main/man/rushlig
 - AddressSanitizer, UndefinedBehaviorSanitizer and libFuzzer.
 - CI on glibc, musl (static PIE) and OpenBSD; built by hand with gcc 4.2.1 on OpenBSD 5.5.
 
-Not tested on big-endian or 32-bit hosts.
+`make check` also passes on 32-bit x86 and on big-endian s390x, under Alpine Linux.
 
 ## Limits
 
-- 64 connections at once, 16 of them not yet proven (at most 2 per address; an IPv6 /64 counts as one).
+- 64 connections at once, 16 of them not yet proven (at most 2 per address; an IPv6 /64 counts as one). `serve` gives a connection a process only after a good hello.
 - A key is as safe as the machine that holds it: the file must be mode 0600, not encrypted.
 - The service sees every connection come from `rushlight`, not from the client's address.
 - The key id goes in the clear, so an observer can tell which key is connecting.

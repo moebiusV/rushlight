@@ -1,4 +1,4 @@
-rushlight 0.3.1 (not yet released)
+rushlight 0.4.0 (2026-12-26)
   A library, librushlight (static and shared, with a pkg-config file): a tunnel is an object, and a program may have many
   (rushlight-link.h(3)).
   Protocol 3: the handshake is Noise_NNpsk0.  The client's hello proves that it holds the key, and serve gives a connection no
@@ -12,6 +12,10 @@ rushlight 0.3.1 (not yet released)
   Secrets from the key file no longer pass through stdio buffers, a change to it is synced to the directory too, and it may be at most
   1 MiB.  A client that gave up at the wrong moment could stop the server accepting others; it cannot now.
   On OpenBSD the program uses pledge and unveil.
+  rushlight.h can be included from C++.  An empty -k is refused.  -u with the user that rushlight already runs as does nothing,
+  where it failed before.  configure takes AR and RANLIB, and in a cross build finds those of the host.
+  In the OpenRC settings the key's name is keyname (name is OpenRC's own), errors go to the system log, user="" leaves -u out,
+  and listen may be empty for connect.
 
 rushlight 0.3.0 (2026-12-26)
   Not compatible with 0.2.0: upgrade both ends together.  The protocol is version 2, and a key file with a server line is refused: move

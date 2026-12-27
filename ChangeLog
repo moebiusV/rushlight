@@ -1,3 +1,12 @@
+2026-12-26  David Walther
+
+	* configure, src/version.h, man/, NEWS: 0.4.0.  README.md, docs/index.md: header size, 32-bit and big-endian.
+	* openrc/: keyname for name; log to syslog; optional -u and listen; check for the key file.
+	* Makefile.in, configure, rushlight.pc.in: AR, RANLIB, install modes, Libs.private.
+	* Makefile.in, src/random.h: one copy of the ciphers in the library; rush_random_fill is not exported.
+	* src/rushlight.h: extern "C"; rush_equal with RUSH_DECL.  tests/test_cxx.sh: new.
+	* src/main.c, src/keys.c: refuse an empty -k; -u as the same user.
+
 2026-12-27  David Walther
 
 	* openrc/, Makefile.in: configure replaced the placeholders that install-openrc was to fill in, so the installed service

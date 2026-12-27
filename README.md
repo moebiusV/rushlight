@@ -16,7 +16,7 @@ It is for machines that cannot build a modern TLS stack. A C99 compiler, `make` 
 
 </div>
 
-**rushlight lets you incorporate secure tunnels into your program as a single header file, about 500 lines of code:
+**rushlight lets you incorporate secure tunnels into your program as a single header file, about 700 lines of code:
 a complete lightweight encryption, handshake and key exchange for basic use cases.**  Adding it to your C program is
 one `#include` line, with nothing to link.  See [The header](#the-header).
 
@@ -70,10 +70,10 @@ so there is nothing else to type.
 | who is let in | X.509 certificates, or pre-shared keys | a 256-bit shared key for each client, one line in a file |
 | ciphers | negotiated from many | one fixed set, nothing to negotiate |
 | configuration | `stunnel.conf`, many options | the command line and the key file |
-| in your own program | no: it is a program, and to build TLS in you link a TLS library | one header, about 500 lines |
+| in your own program | no: it is a program, and to build TLS in you link a TLS library | one header, about 700 lines |
 
 **Is the header better than stunnel?**  For building a tunnel into your own program, yes: stunnel is a separate
-program on top of OpenSSL, and the header is 500 lines that compile into yours.  Between two machines that can
+program on top of OpenSSL, and the header is about 700 lines that compile into yours.  Between two machines that can
 build OpenSSL, no: use stunnel.
 
 ## How it works
@@ -149,7 +149,7 @@ See [rushlight.h(3)](man/rushlight.h.3).
 - AddressSanitizer, UndefinedBehaviorSanitizer and libFuzzer.
 - CI on glibc, musl (static PIE) and OpenBSD; built by hand with gcc 4.2.1 on OpenBSD 5.5.
 
-Not tested on big-endian or 32-bit hosts.
+`make check` also passes on 32-bit x86 and on big-endian s390x, under Alpine Linux.
 
 ## Limits
 

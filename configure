@@ -4,7 +4,7 @@
 #   ./configure [--prefix=DIR] [--bindir=DIR] [--libdir=DIR] [--includedir=DIR] [--mandir=DIR] [--docdir=DIR] [CC=...] [AR=...] [RANLIB=...] [CFLAGS=...] [LDFLAGS=...]
 #   The other standard options of an autoconf configure are accepted and have no effect, so that a packager's usual call works.
 set -e
-VERSION=0.3.0
+VERSION=0.4.0
 prefix=/usr/local
 bindir= libdir= includedir= mandir= docdir= build= host= sysconfdir=
 cc_given=${CC:-}

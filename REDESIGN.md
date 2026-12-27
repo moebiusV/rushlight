@@ -1,5 +1,8 @@
 # rushlight redesign
 
+**Historical.**  This was a proposal made against 0.3.0 and is not a description of 0.4.0.  The three fixes under "First, fix"
+were made.  Protocol 3 as released is Noise_NNpsk0, not the exchange drawn here: see [rushlight-protocol(7)](man/rushlight-protocol.7).
+
 A proposal, not yet accepted.  It starts from rushlight 0.3.0 and gets there one step at a time, with `make check` passing after every step.
 
 ## The goal
