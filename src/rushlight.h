@@ -66,8 +66,8 @@ static inline void rush_session_wipe(RushSession *s) { rush_wipe(s, sizeof *s); 
 /* 1 if equal, in a time that does not depend on where they differ */
 static inline int rush_equal(const uint8_t *a, const uint8_t *b, size_t n)
 {
-    unsigned d = 0;
-    for (size_t i = 0; i < n; i++) d |= (unsigned)(a[i] ^ b[i]);
+    volatile unsigned d = 0;                          /* volatile: every byte is looked at, whatever the compiler knows */
+    for (size_t i = 0; i < n; i++) d = d | (unsigned)(a[i] ^ b[i]);
     return d == 0;
 }
 
@@ -360,7 +360,8 @@ RUSH_INTERNAL void rush_fe_carry(RushFe o)
 
 RUSH_INTERNAL void rush_fe_swap(RushFe p, RushFe q, int b)
 {
-    int64_t c = ~((int64_t)b - 1);
+    volatile int64_t v = b;                           /* volatile: the compiler cannot know that b is 0 or 1, and branch on it */
+    int64_t c = ~(v - 1);
     for (int i = 0; i < 16; i++) { int64_t t = c & (p[i] ^ q[i]); p[i] ^= t; q[i] ^= t; }
 }
 

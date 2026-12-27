@@ -66,6 +66,7 @@ static int fail(rush_link *l, const char *why)
     l->state = FAILED;
     l->error = why;
     rush_session_wipe(&l->s);
+    rush_wipe(&l->client, sizeof l->client);           /* it is still there when the handshake did not finish */
     return RUSH_LINK_FAILED;
 }
 

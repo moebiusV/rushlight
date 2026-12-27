@@ -407,7 +407,9 @@ static void connect_one(const struct conf *c, int plain)
     if (find_key(c->keyfile, NULL, c->name, &k) != 0) { say("no key: %s", c->keyfile); goto done; }
     if ((wire = dial(&c->target)) < 0) { say("cannot reach %s:%s", c->target.host, c->target.port); goto done; }
     if (confine("stdio inet") != 0) goto done;
-    if (!(l = rush_link_client(wire, plain, k.id, k.secret))) { say("no random bytes, or no memory"); goto done; }
+    l = rush_link_client(wire, plain, k.id, k.secret);
+    rush_wipe(k.secret, sizeof k.secret);              /* the handshake has it now; nothing here reads it again */
+    if (!l) { say("no random bytes, or no memory"); goto done; }
     if (carry(l, NULL, NULL, &why) != 0) say("the connection with key \"%s\" failed: %s", k.name, why);
 done:
     rush_link_free(l);
