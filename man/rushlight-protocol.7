@@ -1,36 +1,41 @@
 .TH RUSHLIGHT\-PROTOCOL 7 "December 2026" "rushlight 0.3.0" "Protocols"
 .SH NAME
-rushlight\-protocol \- what goes over a rushlight connection, version 2
+rushlight\-protocol \- what goes over a rushlight connection, version 3
 .SH DESCRIPTION
 The two ends hold a 32 byte seed, named by an 8 byte key id.  Numbers are big endian.
 .SH HANDSHAKE
+The handshake is
+.B Noise_NNpsk0_25519_ChaChaPoly_SHA256
+of the Noise Protocol Framework (noiseprotocol.org), with the seed as the pre\-shared key:
+.PP
 .nf
-client to server   "RUSH" | 2 | key id (8) | e_c (32)
-server to client   e_s (32) | tag (16)
+\-> psk, e        "RUSH" | 3 | key id (8) | e_c (32) | tag (16)
+<\- e, ee         e_s (32) | tag (16)
 .fi
 .PP
 .IR e_c " and " e_s
-are X25519 public keys made for this connection alone.
+are X25519 public keys made for this connection alone.  The first 13 bytes are the Noise prologue: they are sent in
+the clear and both ends hash them.  The handshake payloads are empty.
 .PP
-.nf
-prk = HKDF\-Extract(salt = seed, ikm = X25519(own secret, other's public))
-h   = SHA256(the hello | e_s)
-c2s | s2c = HKDF\-Expand(prk, "rushlight v1" | h, 64)
-.fi
+The first tag shows that the client holds the seed, and the second that the server does.  Every byte of both messages is
+covered.  The server answers nothing to a hello whose tag is wrong or whose key id it does not know.  An all\-zero X25519
+result is refused.
 .PP
-An all\-zero X25519 result is refused.
-.I tag
-is the server's record 0, empty.  An unknown key id is answered with a random seed, so that the reply looks like any
-other.
+A first message can be recorded and sent again.  The server's new
+.I e_s
+makes the session keys different, so the sender of a repeat cannot make a record that opens: the client's first record
+is a ping, and until it opens, the server connects nowhere.
+.BR "rushlight serve" (1)
+also remembers the last 1024 public keys it accepted and refuses a repeat of them without answering.
 .PP
-The client's first record is a ping.  Until it opens, the server connects nowhere.
+The two record keys are those of Noise's Split(), the client's first.  Each direction's counter starts at 0.
 .SH RECORDS
 .nf
 length (4) | ciphertext (length) | tag (16)
 .fi
 .PP
-ChaCha20\-Poly1305 (RFC 8439).  The nonce is a counter of records in that direction, never sent; the length is
-authenticated.  The plaintext is a type byte and data, at most 16385 bytes:
+A record is a Noise transport message (ChaCha20\-Poly1305, RFC 8439, no associated data) behind its length.  The nonce
+is a counter of records in that direction, never sent.  A changed length makes the record fail to open.  The plaintext is a type byte and data, at most 16385 bytes:
 .TP
 .B 0
 data (\fBRUSH_REC_DATA\fR).
@@ -48,6 +53,7 @@ A recorded session cannot be opened with a key stolen later, because the X25519 
 shows the key id in the clear, so an observer can tell which key connects.  Use a distinct key for each server or
 service: the handshake binds no server name, so reusing a shared key across services would allow an active attacker to
 redirect a client from one service to another.
+Version 3 does not talk to version 2.
 .SH "SEE ALSO"
 .BR rushlight (1),
 .BR rushlight.h (3)

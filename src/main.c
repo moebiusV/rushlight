@@ -32,7 +32,7 @@
 #include "sandbox.h"
 #include "version.h"
 
-enum { MAX_CONN = 64, MAX_UNPROVEN = 16, MAX_UNPROVEN_PER_IP = 2, HANDSHAKE_MS = 5000, MAX_LISTEN = 8 };
+enum { MAX_CONN = 64, MAX_UNPROVEN = 16, MAX_UNPROVEN_PER_IP = 2, MAX_WAITING = 64, SEEN = 1024, HANDSHAKE_MS = 5000, MAX_LISTEN = 8 };
 enum { STALL_MS = 600000 };                             /* ten minutes without the plain side taking a byte */
 
 /* a TCP address, or a Unix socket: then port is empty and host is its path */
@@ -313,35 +313,30 @@ static int drop_to(const char *user)
     return 0;
 }
 
-/* serve: one connection from a client; proven_fd is closed once the client has shown that it holds a key */
-static void serve_one(const struct conf *c, int wire, int proven_fd)
+/* serve: one connection whose hello has been checked; proven_fd is closed once the client has shown that the hello was not a repeat */
+static void serve_one(const struct conf *c, int wire, int proven_fd, const unsigned char *hello, const struct keys_conf_key *key,
+                      long long deadline)
 {
-    unsigned char hello[RUSH_HELLO], reply[RUSH_REPLY], id[RUSH_ID], secret[32], eph[32], first[RUSH_LEN + 1 + RUSH_TAG];
-    long long deadline = pump_now_ms() + HANDSHAKE_MS;
+    unsigned char reply[RUSH_REPLY], eph[32], first[RUSH_LEN + 1 + RUSH_TAG];
     struct watch w;
     RushSession s;
-    int known, rc, plain;
+    int rc, plain;
 
     if (confine(dialing(c)) != 0) return;
-    pump_nonblock(wire);
     memset(&w, 0, sizeof w);
     memset(&s, 0, sizeof s);
     w.keyfile = c->keyfile;
+    w.key = *key;
     w.ok = 1;
-    if (pump_read_by(wire, hello, sizeof hello, deadline) != 0 || rush_hello_id(hello, id) != 0) return;
     w.read_at = time(NULL);
     if (stat(c->keyfile, &w.st) != 0) memset(&w.st, 0, sizeof w.st);
-    known = find_key(c->keyfile, id, NULL, &w.key) == 0;
-    /* a key that is not known is answered like any other, with a secret nobody holds */
-    if (known) memcpy(secret, w.key.secret, 32);
-    else if (random_fill(secret, 32) != 0) goto done;
     if (random_fill(eph, 32) != 0) goto done;
-    rc = rush_server(hello, secret, eph, reply, &s);
-    rush_wipe(eph, sizeof eph); rush_wipe(secret, sizeof secret);
+    rc = rush_server(hello, w.key.secret, eph, reply, &s);
+    rush_wipe(eph, sizeof eph);
     if (rc != 0 || pump_write_by(wire, reply, sizeof reply, deadline) != 0) goto done;
     if (pump_read_by(wire, first, sizeof first, deadline) != 0 || rush_record_len(first) != 1 || rush_open(&s.recv, first, 1) != 0 ||
-        first[RUSH_LEN] != RUSH_REC_PING || !known) {
-        say("refused a connection: a key that is not known, or a wrong secret");
+        first[RUSH_LEN] != RUSH_REC_PING) {
+        say("refused a connection: %s did not finish the handshake", w.key.name);
         goto done;
     }
     close(proven_fd);
@@ -353,7 +348,7 @@ static void serve_one(const struct conf *c, int wire, int proven_fd)
     else say("%s: the connection was cut off", w.key.name);
     close(plain);
 done:
-    rush_wipe(eph, sizeof eph); rush_wipe(secret, sizeof secret);
+    rush_wipe(eph, sizeof eph);
     rush_wipe(&w, sizeof w); rush_session_wipe(&s);
 }
 
@@ -413,13 +408,62 @@ static void drain_chld_pipe(void)
     while (read(chld_pipe[0], buf, sizeof buf) > 0) continue;
 }
 
-/* accept and fork.  A child of serve holds the write end of a pipe until its client is proven: the end of file on it is the proof (or the
- * child's death), and until then it counts against MAX_UNPROVEN and MAX_UNPROVEN_PER_IP. */
+/* what a new child must undo of its parent */
+static void become_child(const sigset_t *before, const int *ls, int nls, const int *pipes, int n)
+{
+    int j;
+    signal(SIGCHLD, SIG_DFL); signal(SIGTERM, SIG_DFL); signal(SIGINT, SIG_DFL);
+    sigprocmask(SIG_SETMASK, before, NULL);
+    close(chld_pipe[0]); close(chld_pipe[1]);
+    for (j = 0; j < nls; j++) close(ls[j]);
+    for (j = 0; j < n; j++) if (pipes[j] >= 0) close(pipes[j]);
+}
+
+/* A connection to serve that has not yet sent a whole hello.  It costs a descriptor and this, and no process. */
+struct waiting {
+    int fd;
+    size_t got;
+    long long deadline;
+    struct peer_ip peer;
+    unsigned char hello[RUSH_HELLO];
+};
+
+/* the public keys of the hellos that have been taken, so that a repeated one is refused while it is remembered */
+struct seen { unsigned char e[SEEN][32]; size_t next, used; };
+
+static int repeated(struct seen *seen, const unsigned char *hello)
+{
+    const unsigned char *e = hello + 5 + RUSH_ID;
+    size_t i;
+    for (i = 0; i < seen->used; i++)
+        if (!memcmp(seen->e[i], e, 32)) return 1;
+    memcpy(seen->e[seen->next], e, 32);
+    seen->next = (seen->next + 1) % SEEN;
+    if (seen->used < SEEN) seen->used++;
+    return 0;
+}
+
+/* read what there is of a hello; 1 when it is whole, -1 when the connection is no good */
+static int hear(struct waiting *q)
+{
+    ssize_t k = read(q->fd, q->hello + q->got, sizeof q->hello - q->got);
+    if (k < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) return 0;
+    if (k <= 0) return -1;
+    q->got += (size_t)k;
+    return q->got == sizeof q->hello;
+}
+
+/* serve checks each hello here and gives only a good one a process.  Such a child holds the write end of a pipe until its client has sent
+ * the first record: the end of file on it is the proof (or the child's death), and until then it counts against MAX_UNPROVEN.  Those still
+ * waiting and those not yet proven count against MAX_UNPROVEN_PER_IP; when the waiting places are full the oldest makes room. */
 static int run(const struct conf *c)
 {
     pid_t pids[MAX_CONN];
     int pipes[MAX_CONN], ls[MAX_LISTEN], nls, n = 0, i, k;
     struct peer_ip peers[MAX_CONN];
+    static struct waiting queue[MAX_WAITING];           /* in order of arrival */
+    static struct seen seen;
+    int nq = 0;
     struct sigaction sa;
     sigset_t stops, before;
     int local = !c->listen.port[0];
@@ -457,22 +501,61 @@ static int run(const struct conf *c)
     say("%s on %s%s%s, %s %s%s%s", c->serving ? "serving" : "listening", c->listen.host, local ? "" : ":", c->listen.port,
         c->serving ? "passing on to" : "to the server at", c->target.host, c->target.port[0] ? ":" : "", c->target.port);
     while (!stopping) {
-        struct pollfd p[MAX_LISTEN + 1 + MAX_CONN];
+        struct pollfd p[MAX_LISTEN + 1 + MAX_CONN + MAX_WAITING];
+        int base, q, kept;
         reap_children(pids, pipes, peers, &n);
         /* connect is one tunnel: while it is in use the next connection waits to be accepted */
         for (k = 0; k < nls; k++) { p[k].fd = c->serving || n == 0 ? ls[k] : -1; p[k].events = POLLIN; p[k].revents = 0; }
         p[nls].fd = chld_pipe[0]; p[nls].events = POLLIN; p[nls].revents = 0;
         for (i = 0; i < n; i++) { p[nls + 1 + i].fd = pipes[i]; p[nls + 1 + i].events = POLLIN; p[nls + 1 + i].revents = 0; }
-        if (poll(p, (nfds_t)(nls + 1 + n), 1000) < 0) { if (errno == EINTR) continue; say("poll: %s", strerror(errno)); return 1; }
+        base = nls + 1 + n;
+        for (q = 0; q < nq; q++) { p[base + q].fd = queue[q].fd; p[base + q].events = POLLIN; p[base + q].revents = 0; }
+        if (poll(p, (nfds_t)(base + nq), 1000) < 0) { if (errno == EINTR) continue; say("poll: %s", strerror(errno)); return 1; }
         if (p[nls].revents & POLLIN) drain_chld_pipe();
         for (i = 0; i < n; i++)
             if (pipes[i] >= 0 && p[nls + 1 + i].revents) { close(pipes[i]); pipes[i] = -1; }
+        /* the hellos: a whole and good one gets a process.  This goes before reaping, which would move the children. */
+        for (q = 0, kept = 0; q < nq; q++) {
+            struct waiting *w = &queue[q];
+            unsigned char id[RUSH_ID];
+            struct keys_conf_key key;
+            int got = p[base + q].revents ? hear(w) : 0, unproven = 0, pfd[2];
+            pid_t pid;
+            if (got == 0 && pump_now_ms() < w->deadline) { queue[kept++] = *w; continue; }
+            if (got != 1) { close(w->fd); continue; }
+            for (i = 0; i < n; i++) if (pipes[i] >= 0) unproven++;
+            memset(&key, 0, sizeof key);
+            if (rush_hello_id(w->hello, id) != 0 || find_key(c->keyfile, id, NULL, &key) != 0 || rush_hello_check(w->hello, key.secret) != 0)
+                say("refused a connection: a key that is not known, or a wrong secret");
+            else if (repeated(&seen, w->hello))
+                say("refused a connection: a repeated hello");
+            else if (n < MAX_CONN && unproven < MAX_UNPROVEN && pipe(pfd) == 0) {
+                sigprocmask(SIG_BLOCK, &stops, &before);   /* so that a child never runs the parent's handler */
+                pid = fork();
+                if (pid == 0) {
+                    int j;
+                    become_child(&before, ls, nls, pipes, n);
+                    close(pfd[0]);
+                    for (j = 0; j < kept; j++) close(queue[j].fd);
+                    for (j = q + 1; j < nq; j++) close(queue[j].fd);
+                    serve_one(c, w->fd, pfd[1], w->hello, &key, w->deadline);
+                    _exit(0);
+                }
+                sigprocmask(SIG_SETMASK, &before, NULL);
+                close(pfd[1]);
+                if (pid < 0) { say("fork: %s", strerror(errno)); close(pfd[0]); }
+                else { pids[n] = pid; pipes[n] = pfd[0]; peers[n] = w->peer; n++; }
+            }
+            rush_wipe(&key, sizeof key);
+            close(w->fd);
+        }
+        nq = kept;
         reap_children(pids, pipes, peers, &n);
         for (k = 0; k < nls; k++) {
             struct sockaddr_storage ss;
             socklen_t slen = sizeof ss;
             struct peer_ip peer;
-            int unproven = 0, same_ip = 0, pfd[2] = { -1, -1 }, fd;
+            int same_ip = 0, fd;
             pid_t pid;
             if (!(p[k].revents & POLLIN) || (!c->serving && n > 0)) continue;
             if ((fd = accept(ls[k], (struct sockaddr *)&ss, &slen)) < 0) {
@@ -480,34 +563,30 @@ static int run(const struct conf *c)
                 continue;
             }
             extract_peer_ip(&ss, &peer);
-            for (i = 0; i < n; i++) {
-                if (pipes[i] >= 0) {
-                    unproven++;
-                    if (peer_ip_eq(&peers[i], &peer)) same_ip++;
+            if (c->serving) {
+                for (i = 0; i < n; i++) if (pipes[i] >= 0 && peer_ip_eq(&peers[i], &peer)) same_ip++;
+                for (i = 0; i < nq; i++) if (peer_ip_eq(&queue[i].peer, &peer)) same_ip++;
+                if (same_ip >= MAX_UNPROVEN_PER_IP) { close(fd); continue; }
+                if (nq == MAX_WAITING) {
+                    close(queue[0].fd);
+                    memmove(queue, queue + 1, (size_t)--nq * sizeof *queue);
                 }
-            }
-            if (n >= MAX_CONN || unproven >= MAX_UNPROVEN || (c->serving && same_ip >= MAX_UNPROVEN_PER_IP) || (c->serving && pipe(pfd) != 0)) {
-                close(fd);
+                pump_nonblock(fd);
+                queue[nq].fd = fd; queue[nq].got = 0; queue[nq].peer = peer; queue[nq].deadline = pump_now_ms() + HANDSHAKE_MS;
+                nq++;
                 continue;
             }
-            sigprocmask(SIG_BLOCK, &stops, &before);   /* so that a child never runs the parent's handler */
+            sigprocmask(SIG_BLOCK, &stops, &before);
             pid = fork();
             if (pid == 0) {
-                int j;
-                signal(SIGCHLD, SIG_DFL); signal(SIGTERM, SIG_DFL); signal(SIGINT, SIG_DFL);
-                sigprocmask(SIG_SETMASK, &before, NULL);
-                close(chld_pipe[0]); close(chld_pipe[1]);
-                for (j = 0; j < nls; j++) close(ls[j]);
-                for (j = 0; j < n; j++) if (pipes[j] >= 0) close(pipes[j]);
-                if (c->serving) { close(pfd[0]); serve_one(c, fd, pfd[1]); }
-                else connect_one(c, fd);
+                become_child(&before, ls, nls, pipes, n);
+                connect_one(c, fd);
                 _exit(0);
             }
             sigprocmask(SIG_SETMASK, &before, NULL);
             close(fd);
-            if (c->serving) close(pfd[1]);
-            if (pid < 0) { say("fork: %s", strerror(errno)); if (c->serving) close(pfd[0]); continue; }
-            pids[n] = pid; pipes[n] = pfd[0]; peers[n] = peer; n++;
+            if (pid < 0) { say("fork: %s", strerror(errno)); continue; }
+            pids[n] = pid; pipes[n] = -1; peers[n] = peer; n++;
         }
     }
     /* stopping: the tunnels stop with us.  A Unix socket is left behind; the next run replaces it. */

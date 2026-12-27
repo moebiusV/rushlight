@@ -117,7 +117,10 @@ or
 .BR rushlight\-keys (5).
 .SH LIMITS
 A process for each connection: 64 at once, 16 that have not yet proven a key, and at most 2 unproven from any one
-address (an IPv6 /64 counts as one).  The handshake must be done in 5 seconds.  A keepalive goes every 15 seconds, and 45 seconds of silence ends a
+address (an IPv6 /64 counts as one).  A connection to
+.B serve
+costs no process until it has sent a good hello; 64 may be waiting to, and when they are full the oldest is closed.
+The handshake must be done in 5 seconds.  A keepalive goes every 15 seconds, and 45 seconds of silence ends a
 connection.  A connection is also cut when the plain side has taken no data for ten minutes.
 .SH SECURITY
 On OpenBSD each process gives up, with

@@ -18,22 +18,17 @@ enum { WAIT_S = 40 };                              /* a silent peer is dropped; 
 
 static void serve_one(int fd)
 {
-    unsigned char hello[RUSH_HELLO], reply[RUSH_REPLY], id[RUSH_ID], seed[32], eph[32];
+    unsigned char hello[RUSH_HELLO], reply[RUSH_REPLY], id[RUSH_ID], eph[32];
     RushSession s;
-    int known;
     long k;
 
     memset(&s, 0, sizeof s);
     if (get(fd, hello, sizeof hello) != 0 || rush_hello_id(hello, id) != 0) return;
-    known = memcmp(id, rush_key_id, RUSH_ID) == 0;
-    /* answer an unknown key id with a random seed so the reply looks like any other */
-    if (known) memcpy(seed, rush_key_seed, 32);
-    else if (random32(seed) != 0) return;
-    if (random32(eph) != 0 || rush_server(hello, seed, eph, reply, &s) != 0) goto done;
+    /* a stranger gets no answer: rush_server refuses a hello that was not made with our seed */
+    if (memcmp(id, rush_key_id, RUSH_ID) != 0 || random32(eph) != 0 || rush_server(hello, rush_key_seed, eph, reply, &s) != 0) goto done;
     rush_wipe(eph, sizeof eph);
-    rush_wipe(seed, sizeof seed);
     if (put(fd, reply, sizeof reply) != 0) goto done;
-    if (receive_record(fd, &s) != 0 || rec[RUSH_LEN] != RUSH_REC_PING || !known) goto done;  /* not proven, not served */
+    if (receive_record(fd, &s) != 0 || rec[RUSH_LEN] != RUSH_REC_PING) goto done;  /* a repeated hello gets no further */
 
     while ((k = receive_record(fd, &s)) >= 0 && rec[RUSH_LEN] != RUSH_REC_EOF)
         if (rec[RUSH_LEN] == RUSH_REC_DATA && send_record(fd, &s, RUSH_REC_DATA, (size_t)k) != 0) goto done;
@@ -42,7 +37,6 @@ static void serve_one(int fd)
     while (read(fd, rec, sizeof rec) > 0) continue;
 done:
     rush_wipe(eph, sizeof eph);
-    rush_wipe(seed, sizeof seed);
     rush_session_wipe(&s);
     rush_wipe(rec, sizeof rec);
 }

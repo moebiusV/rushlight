@@ -1,5 +1,12 @@
 2026-12-26  David Walther
 
+	* src/rushlight.h: protocol 3, Noise_NNpsk0_25519_ChaChaPoly_SHA256; RUSH_HELLO carries a tag; add rush_hello_check;
+	records have no associated data.
+	* src/main.c: serve checks hellos before forking, holds 64 waiting connections and drops the oldest, refuses repeats.
+	* examples/server.c, tests/test_vectors.c, man/, README.md, docs/: follow.
+
+2026-12-26  David Walther
+
 	* src/main.c: Unix sockets; connect carries one connection at a time; -u; stop on SIGTERM and SIGINT, cutting the tunnels.
 	* src/pump.c, src/pump.h: cut a connection whose plain side has stopped taking data.
 	* openrc/, Makefile.in (install-openrc), configure (--sysconfdir): an OpenRC service.

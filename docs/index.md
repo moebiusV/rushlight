@@ -67,14 +67,14 @@ so there is nothing else to type.
 
 ## How it works
 
-<p align="center"><img src="img/handshake.svg" alt="the client sends its key id and a fresh public key; the server replies with its own and a tag; the client's first record proves it holds the key" width="900"></p>
+<p align="center"><img src="img/handshake.svg" alt="the client sends its key id, a fresh public key and a tag; the server replies with its own and a tag; the client's first record shows that its hello was not a repeat" width="900"></p>
 
 | | |
 |---|---|
 | key exchange | X25519, new for every connection (RFC 7748) |
-| authentication | a 256-bit shared secret mixed with ephemeral X25519 |
-| key derivation | HKDF-SHA256 (RFC 5869), bound to everything sent in the clear |
-| records | ChaCha20-Poly1305 (RFC 8439), a counter for a nonce, the length authenticated |
+| handshake | `Noise_NNpsk0_25519_ChaChaPoly_SHA256` of the [Noise framework](https://noiseprotocol.org), with a 256-bit shared secret |
+| key derivation | HKDF-SHA256 (RFC 5869), as Noise uses it: bound to everything sent in the clear |
+| records | ChaCha20-Poly1305 (RFC 8439), a counter for a nonce |
 
 The whole protocol is written down in [rushlight-protocol(7)](https://github.com/moebiusV/rushlight/blob/main/man/rushlight-protocol.7).
 

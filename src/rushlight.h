@@ -34,20 +34,23 @@
 
 enum {
     RUSH_KEY = 32, RUSH_ID = 8, RUSH_TAG = 16,
-    RUSH_HELLO = 4 + 1 + RUSH_ID + 32,                /* the client's hello */
+    RUSH_HELLO = 4 + 1 + RUSH_ID + 32 + 16,           /* the client's hello: its public key and its proof */
     RUSH_REPLY = 32 + RUSH_TAG,                       /* the server's reply */
     RUSH_LEN = 4,                                     /* the length in front of a record */
     RUSH_MAX_DATA = 16384,                            /* the most data in one record */
     RUSH_MAX_RECORD = RUSH_MAX_DATA + 1,              /* and its type byte in front */
     RUSH_REC_DATA = 0, RUSH_REC_EOF = 1, RUSH_REC_PING = 2,
-    RUSH_VERSION = 2
+    RUSH_VERSION = 3
 };
 
 typedef struct { uint8_t key[32]; uint64_t n; } RushDir;              /* one direction: its key and the next record's number */
 typedef struct { RushDir send, recv; } RushSession;
 
+typedef struct { uint8_t ck[32], h[32], k[32]; uint64_t n; } RushNoise;  /* the state of a Noise handshake */
+
 typedef struct {                                                       /* what the client keeps between its hello and the reply */
-    uint8_t seed[32], secret[32], hello[RUSH_HELLO];
+    RushNoise noise;
+    uint8_t secret[32];
 } RushClient;
 
 /* overwrite a secret so that the compiler cannot drop the writes */
@@ -62,6 +65,7 @@ RUSH_API void rush_client_hello(RushClient *c, const uint8_t id[RUSH_ID], const 
                                 const uint8_t random[32], uint8_t hello[RUSH_HELLO]);
 RUSH_API int  rush_client_finish(RushClient *c, const uint8_t reply[RUSH_REPLY], RushSession *s);
 RUSH_API int  rush_hello_id(const uint8_t hello[RUSH_HELLO], uint8_t id[RUSH_ID]);
+RUSH_API int  rush_hello_check(const uint8_t hello[RUSH_HELLO], const uint8_t seed[32]);
 RUSH_API int  rush_server(const uint8_t hello[RUSH_HELLO], const uint8_t seed[32],
                           const uint8_t random[32], uint8_t reply[RUSH_REPLY], RushSession *s);
 RUSH_API int  rush_seal(RushDir *d, uint8_t *rec, size_t n);
@@ -423,59 +427,164 @@ RUSH_INTERNAL void rush_x25519_base(uint8_t out[32], const uint8_t scalar[32])
     rush_x25519(out, scalar, nine);
 }
 
-/* ------------------------------------------------------------------ the handshake */
+/* ------------------------------------------------------------------ the handshake: Noise_NNpsk0_25519_ChaChaPoly_SHA256 */
 
-/* the two keys of a session; hello and reply_head (e_s) are everything sent in the clear.  -1 if the other end's public key gives an all-zero shared secret */
-RUSH_INTERNAL int rush_keys(const uint8_t seed[32], const uint8_t secret[32], const uint8_t peer[32],
-                            const uint8_t *hello, const uint8_t *reply_head, uint8_t c2s[32], uint8_t s2c[32])
+/*   -> psk, e          the client's public key, and a tag that only a holder of the seed can make
+ *   <- e, ee           the server's public key, and its own tag
+ * The names below are those of the Noise specification (noiseprotocol.org). */
+
+RUSH_INTERNAL void rush_nonce(uint64_t n, uint8_t nonce[12]) { memset(nonce, 0, 4); rush_put_le64(nonce + 4, n); }
+
+RUSH_INTERNAL void rush_mix_hash(RushNoise *ns, const uint8_t *data, size_t n)
 {
-    static const uint8_t zero[32] = { 0 };
-    static const char label[] = "rushlight v1";
-    uint8_t dh[32], prk[32], info[sizeof label - 1 + 32], okm[64];
     RushSha s;
-    int rc = -1;
-    rush_x25519(dh, secret, peer);
-    if (rush_equal(dh, zero, 32)) goto done;
-    rush_hkdf_extract(seed, 32, dh, 32, prk);
-    memcpy(info, label, sizeof label - 1);
-    rush_sha_init(&s); rush_sha_update(&s, hello, RUSH_HELLO); rush_sha_update(&s, reply_head, 32); rush_sha_final(&s, info + sizeof label - 1);
-    if (rush_hkdf_expand(prk, info, sizeof info, okm, 64) != 0) goto done;
-    memcpy(c2s, okm, 32); memcpy(s2c, okm + 32, 32);
-    rc = 0;
-done:
-    rush_wipe(dh, sizeof dh); rush_wipe(prk, sizeof prk); rush_wipe(info, sizeof info); rush_wipe(okm, sizeof okm);
+    rush_sha_init(&s); rush_sha_update(&s, ns->h, 32); if (n) rush_sha_update(&s, data, n); rush_sha_final(&s, ns->h);
+}
+
+/* HKDF(ck, ikm) with 2 or 3 outputs of 32 bytes; the first is the new ck */
+RUSH_INTERNAL void rush_noise_kdf(const uint8_t ck[32], const uint8_t *ikm, size_t ilen, uint8_t *out, size_t n)
+{
+    uint8_t prk[32];
+    rush_hkdf_extract(ck, 32, ikm, ilen, prk);
+    (void)rush_hkdf_expand(prk, NULL, 0, out, n);
+    rush_wipe(prk, sizeof prk);
+}
+
+RUSH_INTERNAL void rush_mix_key(RushNoise *ns, const uint8_t ikm[32])
+{
+    uint8_t out[64];
+    rush_noise_kdf(ns->ck, ikm, 32, out, sizeof out);
+    memcpy(ns->ck, out, 32); memcpy(ns->k, out + 32, 32); ns->n = 0;
+    rush_wipe(out, sizeof out);
+}
+
+RUSH_INTERNAL void rush_mix_key_and_hash(RushNoise *ns, const uint8_t psk[32])
+{
+    uint8_t out[96];
+    rush_noise_kdf(ns->ck, psk, 32, out, sizeof out);
+    memcpy(ns->ck, out, 32); rush_mix_hash(ns, out + 32, 32); memcpy(ns->k, out + 64, 32); ns->n = 0;
+    rush_wipe(out, sizeof out);
+}
+
+/* buf holds n bytes of payload and room for the tag */
+RUSH_INTERNAL void rush_encrypt_and_hash(RushNoise *ns, uint8_t *buf, size_t n)
+{
+    uint8_t nonce[12];
+    rush_nonce(ns->n++, nonce);
+    rush_aead_seal(ns->k, nonce, ns->h, 32, buf, n, buf + n);
+    rush_mix_hash(ns, buf, n + RUSH_TAG);
+}
+
+/* buf holds n bytes and their tag; 0 and the payload in place, or -1 */
+RUSH_INTERNAL int rush_decrypt_and_hash(RushNoise *ns, uint8_t *buf, size_t n)
+{
+    RushNoise next = *ns;
+    uint8_t nonce[12];
+    int rc;
+    rush_mix_hash(&next, buf, n + RUSH_TAG);             /* over the ciphertext, before it is decrypted in place */
+    rush_nonce(ns->n, nonce);
+    rc = rush_aead_open(ns->k, nonce, ns->h, 32, buf, n, buf + n);
+    if (rc == 0) { memcpy(ns->h, next.h, 32); ns->n++; }
+    rush_wipe(&next, sizeof next);
     return rc;
 }
 
-RUSH_INTERNAL void rush_nonce(uint64_t n, uint8_t nonce[12]) { memset(nonce, 0, 4); rush_put_le64(nonce + 4, n); }
+RUSH_INTERNAL void rush_noise_start(RushNoise *ns, const uint8_t *prologue, size_t n)
+{
+    static const char name[] = "Noise_NNpsk0_25519_ChaChaPoly_SHA256";
+    memset(ns, 0, sizeof *ns);
+    rush_sha256((const uint8_t *)name, sizeof name - 1, ns->h);     /* longer than 32 bytes, so hashed */
+    memcpy(ns->ck, ns->h, 32);
+    rush_mix_hash(ns, prologue, n);
+}
+
+/* in a pre-shared key handshake a public key is mixed into the keys too */
+RUSH_INTERNAL void rush_mix_e(RushNoise *ns, const uint8_t e[32]) { rush_mix_hash(ns, e, 32); rush_mix_key(ns, e); }
+
+/* message 1, "psk, e": msg is 32 + n + 16 bytes */
+RUSH_INTERNAL void rush_write1(RushNoise *ns, const uint8_t psk[32], const uint8_t secret[32], const uint8_t *payload, size_t n, uint8_t *msg)
+{
+    rush_mix_key_and_hash(ns, psk);
+    rush_x25519_base(msg, secret);
+    rush_mix_e(ns, msg);
+    if (n) memcpy(msg + 32, payload, n);
+    rush_encrypt_and_hash(ns, msg + 32, n);
+}
+
+/* msg is changed: the payload is left at msg + 32 */
+RUSH_INTERNAL int rush_read1(RushNoise *ns, const uint8_t psk[32], uint8_t *msg, size_t n)
+{
+    rush_mix_key_and_hash(ns, psk);
+    rush_mix_e(ns, msg);
+    return rush_decrypt_and_hash(ns, msg + 32, n);
+}
+
+/* "ee".  -1 if the other end's public key gives an all-zero shared secret */
+RUSH_INTERNAL int rush_mix_dh(RushNoise *ns, const uint8_t secret[32], const uint8_t peer[32])
+{
+    static const uint8_t zero[32] = { 0 };
+    uint8_t dh[32];
+    int rc = -1;
+    rush_x25519(dh, secret, peer);
+    if (!rush_equal(dh, zero, 32)) { rush_mix_key(ns, dh); rc = 0; }
+    rush_wipe(dh, sizeof dh);
+    return rc;
+}
+
+/* message 2, "e, ee": re is the client's public key */
+RUSH_INTERNAL int rush_write2(RushNoise *ns, const uint8_t secret[32], const uint8_t re[32], const uint8_t *payload, size_t n, uint8_t *msg)
+{
+    rush_x25519_base(msg, secret);
+    rush_mix_e(ns, msg);
+    if (rush_mix_dh(ns, secret, re) != 0) return -1;
+    if (n) memcpy(msg + 32, payload, n);
+    rush_encrypt_and_hash(ns, msg + 32, n);
+    return 0;
+}
+
+RUSH_INTERNAL int rush_read2(RushNoise *ns, const uint8_t secret[32], uint8_t *msg, size_t n)
+{
+    rush_mix_e(ns, msg);
+    if (rush_mix_dh(ns, secret, msg) != 0) return -1;
+    return rush_decrypt_and_hash(ns, msg + 32, n);
+}
+
+/* "Split": the keys of the two directions, the client's first */
+RUSH_INTERNAL void rush_split(const RushNoise *ns, uint8_t c2s[32], uint8_t s2c[32])
+{
+    uint8_t out[64];
+    rush_noise_kdf(ns->ck, NULL, 0, out, sizeof out);
+    memcpy(c2s, out, 32); memcpy(s2c, out + 32, 32);
+    rush_wipe(out, sizeof out);
+}
 
 /* make the hello; random is 32 bytes from the system's random source, used for this connection only */
 RUSH_API void rush_client_hello(RushClient *c, const uint8_t id[RUSH_ID], const uint8_t seed[32],
                                 const uint8_t random[32], uint8_t hello[RUSH_HELLO])
 {
-    memcpy(c->seed, seed, 32); memcpy(c->secret, random, 32);
-    memcpy(hello, "RUSH", 4); hello[4] = RUSH_VERSION;
+    memcpy(hello, "RUSH", 4);
+    hello[4] = RUSH_VERSION;
     memcpy(hello + 5, id, RUSH_ID);
-    rush_x25519_base(hello + 5 + RUSH_ID, random);
-    memcpy(c->hello, hello, RUSH_HELLO);
+    memcpy(c->secret, random, 32);
+    rush_noise_start(&c->noise, hello, 5 + RUSH_ID);      /* the prologue: what goes in the clear in front */
+    rush_write1(&c->noise, seed, c->secret, NULL, 0, hello + 5 + RUSH_ID);
 }
 
 /* The server's reply proves that it holds the seed.  0: the session is ready.  -1: not our server (or the wrong key), with *s wiped.
  * The client's state is always wiped. */
 RUSH_API int rush_client_finish(RushClient *c, const uint8_t reply[RUSH_REPLY], RushSession *s)
 {
-    uint8_t c2s[32], s2c[32], nonce[12];
+    uint8_t msg[RUSH_REPLY];
     int rc = -1;
-    rush_nonce(0, nonce);
-    if (rush_keys(c->seed, c->secret, reply, c->hello, reply, c2s, s2c) == 0 &&
-        rush_aead_open(s2c, nonce, NULL, 0, NULL, 0, reply + 32) == 0) {
-        memcpy(s->send.key, c2s, 32); s->send.n = 0;
-        memcpy(s->recv.key, s2c, 32); s->recv.n = 1;                   /* record 0 was the server's proof */
+    memcpy(msg, reply, sizeof msg);
+    if (rush_read2(&c->noise, c->secret, msg, 0) == 0) {
+        rush_split(&c->noise, s->send.key, s->recv.key);
+        s->send.n = s->recv.n = 0;
         rc = 0;
     } else {
         rush_wipe(s, sizeof *s);
     }
-    rush_wipe(c2s, sizeof c2s); rush_wipe(s2c, sizeof s2c); rush_wipe(c, sizeof *c);
+    rush_wipe(c, sizeof *c);
     return rc;
 }
 
@@ -487,21 +596,40 @@ RUSH_API int rush_hello_id(const uint8_t hello[RUSH_HELLO], uint8_t id[RUSH_ID])
     return 0;
 }
 
-/* The server's side.  seed is that of the hello's key id (for an id that is not known, give random bytes: the reply then looks like any other).
- * 0: send the reply; the session is ready, and the client is not proven until its first record opens.  -1: close without a reply, with *s wiped. */
+/* read a hello into a handshake state; 0 if it was made with this seed */
+RUSH_INTERNAL int rush_take_hello(RushNoise *ns, const uint8_t hello[RUSH_HELLO], const uint8_t seed[32])
+{
+    uint8_t id[RUSH_ID], msg[32 + RUSH_TAG];
+    if (rush_hello_id(hello, id) != 0) return -1;
+    rush_noise_start(ns, hello, 5 + RUSH_ID);
+    memcpy(msg, hello + 5 + RUSH_ID, sizeof msg);
+    return rush_read1(ns, seed, msg, 0);
+}
+
+/* 0 if the hello was made by a holder of this seed.  It costs only hashing, so a server can do it before anything dearer.  It does not show
+ * that the hello is new: the client's first record does that. */
+RUSH_API int rush_hello_check(const uint8_t hello[RUSH_HELLO], const uint8_t seed[32])
+{
+    RushNoise ns;
+    int rc = rush_take_hello(&ns, hello, seed);
+    rush_wipe(&ns, sizeof ns);
+    return rc;
+}
+
 RUSH_API int rush_server(const uint8_t hello[RUSH_HELLO], const uint8_t seed[32], const uint8_t random[32],
                          uint8_t reply[RUSH_REPLY], RushSession *s)
 {
-    uint8_t id[RUSH_ID], c2s[32], s2c[32], nonce[12];
-    if (rush_hello_id(hello, id) != 0) { rush_wipe(s, sizeof *s); return -1; }
-    rush_x25519_base(reply, random);
-    if (rush_keys(seed, random, hello + 5 + RUSH_ID, hello, reply, c2s, s2c) != 0) { rush_wipe(s, sizeof *s); return -1; }
-    rush_nonce(0, nonce);
-    rush_aead_seal(s2c, nonce, NULL, 0, NULL, 0, reply + 32);
-    memcpy(s->send.key, s2c, 32); s->send.n = 1;
-    memcpy(s->recv.key, c2s, 32); s->recv.n = 0;
-    rush_wipe(c2s, sizeof c2s); rush_wipe(s2c, sizeof s2c);
-    return 0;
+    RushNoise ns;
+    int rc = -1;
+    if (rush_take_hello(&ns, hello, seed) == 0 && rush_write2(&ns, random, hello + 5 + RUSH_ID, NULL, 0, reply) == 0) {
+        rush_split(&ns, s->recv.key, s->send.key);
+        s->send.n = s->recv.n = 0;
+        rc = 0;
+    } else {
+        rush_wipe(s, sizeof *s);
+    }
+    rush_wipe(&ns, sizeof ns);
+    return rc;
 }
 
 /* ------------------------------------------------------------------ the records */
@@ -514,7 +642,7 @@ RUSH_API int rush_seal(RushDir *d, uint8_t *rec, size_t n)
     if (n > (size_t)RUSH_MAX_RECORD || d->n == UINT64_MAX) return -1;
     rush_put_be32(rec, (uint32_t)n);
     rush_nonce(d->n++, nonce);
-    rush_aead_seal(d->key, nonce, rec, RUSH_LEN, rec + RUSH_LEN, n, rec + RUSH_LEN + n);
+    rush_aead_seal(d->key, nonce, NULL, 0, rec + RUSH_LEN, n, rec + RUSH_LEN + n);
     return 0;
 }
 
@@ -532,7 +660,7 @@ RUSH_API int rush_open(RushDir *d, uint8_t *rec, size_t n)
     uint8_t nonce[12];
     if (n > (size_t)RUSH_MAX_RECORD || d->n == UINT64_MAX) return -1;
     rush_nonce(d->n, nonce);
-    if (rush_aead_open(d->key, nonce, rec, RUSH_LEN, rec + RUSH_LEN, n, rec + RUSH_LEN + n) != 0) return -1;
+    if (rush_aead_open(d->key, nonce, NULL, 0, rec + RUSH_LEN, n, rec + RUSH_LEN + n) != 0) return -1;
     d->n++;
     return 0;
 }
