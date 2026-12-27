@@ -3,10 +3,12 @@
 rushlight \- an encrypted TCP tunnel that needs no TLS library
 .SH SYNOPSIS
 .B rushlight serve \-l
-.IR ADDR:PORT " \fB\-t\fR " ADDR:PORT " [\fB\-k\fR " KEYFILE "] [\fB\-u\fR " USER ]
+.IR ADDR:PORT " [\fB\-t\fR " ADDR:PORT "] [\fB\-k\fR " KEYFILE "] [\fB\-u\fR " USER ]
 .br
-.B rushlight connect \-l
-.IR ADDR:PORT " [\fB\-t\fR " HOST:PORT "] [\fB\-n\fR " NAME "] [\fB\-k\fR " KEYFILE "] [\fB\-u\fR " USER ]
+.B rushlight connect
+.RB [ \-l
+.IR ADDR:PORT ]
+.RI " [\fB\-t\fR " HOST:PORT "] [\fB\-n\fR " NAME "] [\fB\-k\fR " KEYFILE "] [\fB\-u\fR " USER ]
 .br
 .B rushlight new\-key
 .IR NAME " [\fB\-s\fR " HOST:PORT "] [\fB\-k\fR " KEYFILE ]
@@ -75,14 +77,19 @@ removed from the server's file, its connections are cut within a few seconds.
 .BI \-l " ADDR:PORT"
 where to listen.  A port alone means this machine only; \fB*\fR means every available address (IPv4 and IPv6); an IPv6
 address is written in brackets.  Every address returned for the name is bound.
-A value with a / in it is the path of a Unix socket, made with mode 0600.
+A value that is not a port or ADDR:PORT is the path of a Unix socket, made with mode 0600.  Without
+.BR \-l ,
+.B connect
+listens on the socket NAME.sock, for the key's name, under FILES.
 .TP
 .BI \-t " HOST:PORT"
 where to connect.
 .B connect
 takes it from that key's server address in the key file when not given.  For
 .B serve
-it may be the path of a Unix socket.
+it may be the path of a Unix socket, and without
+.B \-t
+it is service.sock under FILES.
 .TP
 .BI \-n " NAME"
 the key to use, for
@@ -115,6 +122,11 @@ or
 .I $HOME/.config/rushlight/keys
 \- must exist and have mode 0600 (no group or other permissions); see
 .BR rushlight\-keys (5).
+.TP
+.I $XDG_RUNTIME_DIR/rushlight/
+where the default sockets are.  When there is no runtime directory, or with
+.BR \-u ,
+they are beside the key file.
 .SH LIMITS
 A process for each connection: 64 at once, 16 that have not yet proven a key, and at most 2 unproven from any one
 address (an IPv6 /64 counts as one).  A connection to

@@ -110,6 +110,22 @@ sleep 1
 echo again | $h send "$d/sock" > "$d/out"; ok $? "a socket left by an earlier run is replaced"
 kill $pu; wait $pu 2>/dev/null; pu=
 
+# no -l and no -t: the local sides are Unix sockets in the runtime directory, and a name without a port is a path
+mkdir "$d/run"
+XDG_RUNTIME_DIR="$d/run" $r connect -n box2 -k "$d/client.keys" 2>"$d/def.log" & pu=$!
+sleep 1
+[ -S "$d/run/rushlight/box2.sock" ]; ok $? "connect without -l makes a socket named for the key"
+echo dflt | $h send "$d/run/rushlight/box2.sock" > "$d/out"; [ "$(cat "$d/out")" = dflt ]; ok $? "and carries through it"
+kill $pu; wait $pu 2>/dev/null
+(cd "$d" && exec $r connect -l here.sock -n box2 -k client.keys 2>>def.log) & pu=$!
+sleep 1
+[ -S "$d/here.sock" ]; ok $? "an address that is not a port is a path"
+kill $pu; wait $pu 2>/dev/null; pu=
+XDG_RUNTIME_DIR="$d/run" $r serve -l 127.0.0.1:$((base + 10)) -k "$d/server2.keys" 2>"$d/def2.log" & pu=$!
+sleep 1
+grep "passing on to $d/run/rushlight/service.sock" "$d/def2.log" >/dev/null; ok $? "serve without -t passes on to service.sock"
+kill $pu; wait $pu 2>/dev/null; pu=
+
 $r serve -l 127.0.0.1:$((base + 9)) -t 127.0.0.1:$pe_port -k "$d/server2.keys" -u no-such-user-here 2>/dev/null; [ $? -ne 0 ]; ok $? "-u refuses a user that is not there"
 
 # stopping a server stops its tunnels, and they do not look like they ended well

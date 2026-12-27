@@ -76,12 +76,12 @@ static void say(const char *fmt, ...)
     fputc('\n', stderr);
 }
 
-/* "host:port", "[address]:port", "*:port", a port alone (this machine only), or a path with a / in it (a Unix socket) */
+/* A port alone (this machine only), "host:port", "[address]:port" or "*:port" is TCP; anything else is the path of a Unix socket */
 static int parse_addr(const char *s, struct addr *a)
 {
     const char *colon = strrchr(s, ':'), *h = s;
     size_t n;
-    if (strchr(s, '/')) {
+    if (strchr(s, '/') || (!colon && s[strspn(s, "0123456789")] != 0)) {
         struct sockaddr_un u;
         if (strlen(s) >= sizeof u.sun_path || strlen(s) >= sizeof a->host) return -1;
         snprintf(a->host, sizeof a->host, "%s", s);
@@ -596,10 +596,30 @@ static int run(const struct conf *c)
     return 0;
 }
 
+/* Where the local side is when no address is given: the Unix socket NAME.sock in $XDG_RUNTIME_DIR/rushlight, or beside the key file when
+ * there is no runtime directory or another user is to run us.  0, or -1 with a message. */
+static int default_socket(const struct conf *c, const char *name, char *out, size_t cap)
+{
+    const char *run = c->user ? NULL : getenv("XDG_RUNTIME_DIR");
+    const char *slash = strrchr(c->keyfile, '/');
+    char dir[sizeof c->keyfile];
+    struct sockaddr_un u;
+    if (run && run[0] == '/') {
+        if (snprintf(dir, sizeof dir, "%s/rushlight", run) >= (int)sizeof dir) dir[0] = 0;
+        if (dir[0] && mkdir(dir, 0700) != 0 && errno != EEXIST) { say("%s: %s", dir, strerror(errno)); return -1; }
+    } else if (slash) snprintf(dir, sizeof dir, "%.*s", (int)(slash - c->keyfile), c->keyfile);
+    else snprintf(dir, sizeof dir, ".");
+    if (!dir[0] || snprintf(out, cap, "%s/%s.sock", dir, name) >= (int)cap || strlen(out) >= sizeof u.sun_path) {
+        say("the default socket path is too long: give an address");
+        return -1;
+    }
+    return 0;
+}
+
 static void usage(FILE *f)
 {
-    fputs("Usage: rushlight serve -l ADDR:PORT -t ADDR:PORT [-k KEYFILE] [-u USER]\n"
-          "       rushlight connect -l ADDR:PORT [-t HOST:PORT] [-n NAME] [-k KEYFILE] [-u USER]\n"
+    fputs("Usage: rushlight serve -l ADDR:PORT [-t ADDR:PORT|PATH] [-k KEYFILE] [-u USER]\n"
+          "       rushlight connect [-l ADDR:PORT|PATH] [-t HOST:PORT] [-n NAME] [-k KEYFILE] [-u USER]\n"
           "       rushlight new-key NAME [-s HOST:PORT] [-k KEYFILE]\n"
           "       rushlight add-key FILE|- [-k KEYFILE]\n"
           "       rushlight del-key NAME [-k KEYFILE]\n"
@@ -612,7 +632,9 @@ static void usage(FILE *f)
           "  del-key    remove a key from the key file\n"
           "  embed      print a key as C, to build into a program\n\n"
           "  -u USER        run as USER once listening (when started as root)\n"
-          "  A -l or -t of serve, or a -l of connect, with a / in it is a Unix socket.\n\n"
+          "  The local side (-t of serve, -l of connect) is a Unix socket unless a port or\n"
+          "  ADDR:PORT is given; without it, service.sock or NAME.sock in\n"
+          "  $XDG_RUNTIME_DIR/rushlight, or beside the key file.\n\n"
           "  -h, --help     display this help and exit\n"
           "  -V, --version  output version information and exit\n\n"
           "See rushlight(1).  Report bugs at https://github.com/moebiusV/rushlight/issues\n", f);
@@ -623,6 +645,7 @@ int main(int argc, char **argv)
     static struct conf c;
     const char *cmd, *arg = NULL, *listen_arg = NULL, *target = NULL, *server = NULL, *keyfile = NULL;
     struct keys_conf kc;
+    static char sock[sizeof c.listen.host];
     int opt;
 
     if (argc < 2) { usage(stderr); return 2; }
@@ -670,9 +693,17 @@ int main(int argc, char **argv)
             memcpy(target_buf, k.server, sizeof target_buf);
             target = target_buf;
         }
+        if (!listen_arg) {
+            if (default_socket(&c, k.name, sock, sizeof sock) != 0) { rush_wipe(&k, sizeof k); keys_conf_free(&kc); return 1; }
+            listen_arg = sock;
+        }
         rush_wipe(&k, sizeof k);
     }
     keys_conf_free(&kc);
+    if (c.serving && !target) {
+        if (default_socket(&c, "service", sock, sizeof sock) != 0) return 1;
+        target = sock;
+    }
     if (!listen_arg || !target) { usage(stderr); return 2; }
     if (parse_addr(listen_arg, &c.listen) != 0) { say("-l %s: not ADDR:PORT", listen_arg); return 2; }
     if (parse_addr(target, &c.target) != 0) { say("-t %s: not HOST:PORT", target); return 2; }

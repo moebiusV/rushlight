@@ -1,7 +1,7 @@
 rushlight 0.3.1 (not yet released)
   Protocol 3: the handshake is Noise_NNpsk0.  The client's hello proves that it holds the key, and serve gives a connection no
   process until it has.  IT DOES NOT TALK TO 0.3.0 OR EARLIER: upgrade both ends, and rebuild programs that include rushlight.h.
-  connect carries one connection at a time.  -l (and serve's -t) may be a Unix socket.  -u USER drops privileges, and
+  connect carries one connection at a time.  The local side (-l of connect, -t of serve) is a Unix socket unless a port is given.  -u USER drops privileges, and
   make install-openrc installs a service.  SIGTERM cuts the tunnels and stops.  A connection whose plain side takes no data for ten
   minutes is cut.
   configure accepts the standard options that a packager's tools pass, so it builds under abuild and the like.
