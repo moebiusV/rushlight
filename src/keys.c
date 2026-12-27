@@ -111,6 +111,7 @@ static void make_parents(const char *path)
 {
     char d[PATH_CAP];
     char *s;
+    if (!path[0]) return;
     snprintf(d, sizeof d, "%s", path);
     for (s = strchr(d + 1, '/'); s; s = strchr(s + 1, '/')) {
         *s = 0;

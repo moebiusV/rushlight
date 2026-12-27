@@ -693,6 +693,7 @@ int main(int argc, char **argv)
         else { usage(stderr); return 2; }
     }
     if (optind != argc) { usage(stderr); return 2; }
+    if (keyfile && !keyfile[0]) { say("-k: an empty file name"); return 2; }
     if (keyfile ? strlen(keyfile) >= sizeof c.keyfile : keys_default_path(c.keyfile, sizeof c.keyfile) != 0) { say("where is the key file?  give -k"); return 2; }
     if (keyfile) snprintf(c.keyfile, sizeof c.keyfile, "%s", keyfile);
     if (!strcmp(cmd, "new-key") || !strcmp(cmd, "add-key") || !strcmp(cmd, "del-key")) {

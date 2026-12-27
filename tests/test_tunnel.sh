@@ -31,6 +31,12 @@ chmod 644 "$d/insecure.keys"
 $r serve -l 127.0.0.1:$((base + 9)) -t 127.0.0.1:$pe_port -k "$d/insecure.keys" 2>/dev/null; [ $? -ne 0 ]; ok $? "serve refuses insecure keyfile mode"
 chmod 600 "$d/insecure.keys"
 
+# an empty key file name is refused, and nothing is made
+mkdir "$d/empty"
+(cd "$d/empty" && $r new-key x -k "" 2>/dev/null); [ $? -ne 0 ]; ok $? "new-key refuses an empty -k"
+(cd "$d/empty" && $r serve -l 127.0.0.1:$((base + 9)) -k "" 2>/dev/null); [ $? -ne 0 ]; ok $? "serve refuses an empty -k"
+[ -z "$(ls -A "$d/empty")" ]; ok $? "and leaves no file behind"
+
 # editing: comments stay, a last line without a newline stays whole, a file too big is refused
 printf '# mine' > "$d/edit.keys"; chmod 600 "$d/edit.keys"
 $r new-key one -k "$d/edit.keys" >/dev/null 2>&1; $r new-key two -k "$d/edit.keys" >/dev/null 2>&1
