@@ -1,14 +1,14 @@
 #!/sbin/openrc-run
-# rushlight under OpenRC.  Settings are in @sysconfdir@/conf.d/rushlight.  For a second tunnel, link this file as
-# rushlight.NAME and give it @sysconfdir@/conf.d/rushlight.NAME.
+# rushlight under OpenRC.  Settings are in __SYSCONFDIR__/conf.d/rushlight.  For a second tunnel, link this file as
+# rushlight.NAME and give it __SYSCONFDIR__/conf.d/rushlight.NAME.
 
 : ${mode:=serve}
 : ${user:=rushlight}
-: ${keyfile:=@sysconfdir@/rushlight/keys}
+: ${keyfile:=__SYSCONFDIR__/rushlight/keys}
 
 description="rushlight encrypted tunnel ($mode)"
 supervisor=supervise-daemon
-command="@bindir@/rushlight"
+command="__BINDIR__/rushlight"
 command_args="$mode -l '$listen' ${target:+-t '$target'} ${name:+-n '$name'} -k '$keyfile' -u '$user'"
 
 depend() {
@@ -17,7 +17,7 @@ depend() {
 
 start_pre() {
 	if [ -z "$listen" ]; then
-		eerror "set listen in @sysconfdir@/conf.d/$RC_SVCNAME"
+		eerror "set listen in __SYSCONFDIR__/conf.d/$RC_SVCNAME"
 		return 1
 	fi
 }

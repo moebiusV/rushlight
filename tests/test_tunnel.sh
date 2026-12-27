@@ -140,5 +140,10 @@ grep stopped "$d/serve2b.log" >/dev/null; ok $? "and the server says it stopped"
 kill $ps; wait $ps 2>/dev/null; ps=
 echo hello | $h send $cl_port > "$d/out" 2>/dev/null; [ $? -ne 0 ]; ok $? "a server that is gone is noticed"
 
+# the installed service names real places
+make -s -C "$top" install-openrc DESTDIR="$d/dest" >/dev/null 2>&1; ok $? "install-openrc"
+grep -r '__BINDIR__\|__SYSCONFDIR__\|@bindir@\|@sysconfdir@' "$d/dest" >/dev/null; [ $? -ne 0 ]; ok $? "and leaves no placeholder"
+grep -r '^command="/.*/rushlight"' "$d/dest" >/dev/null; ok $? "and the command is a path"
+
 echo "$n checks, $fails failed"
 if [ $fails -ne 0 ]; then cat "$d/serve.log" "$d/connect.log"; exit 1; fi

@@ -115,9 +115,9 @@ SYSCONFDIR = @sysconfdir@
 # the OpenRC service, for the systems that have OpenRC; not part of install
 install-openrc:
 	mkdir -p $(DESTDIR)$(SYSCONFDIR)/init.d $(DESTDIR)$(SYSCONFDIR)/conf.d
-	sed -e 's|@bindir@|$(bindir)|g' -e 's|@sysconfdir@|$(SYSCONFDIR)|g' openrc/rushlight.initd > $(DESTDIR)$(SYSCONFDIR)/init.d/rushlight
+	sed -e 's|__BINDIR__|$(bindir)|g' -e 's|__SYSCONFDIR__|$(SYSCONFDIR)|g' openrc/rushlight.initd > $(DESTDIR)$(SYSCONFDIR)/init.d/rushlight
 	chmod 755 $(DESTDIR)$(SYSCONFDIR)/init.d/rushlight
-	sed -e 's|@sysconfdir@|$(SYSCONFDIR)|g' openrc/rushlight.confd > $(DESTDIR)$(SYSCONFDIR)/conf.d/rushlight
+	sed -e 's|__SYSCONFDIR__|$(SYSCONFDIR)|g' openrc/rushlight.confd > $(DESTDIR)$(SYSCONFDIR)/conf.d/rushlight
 
 uninstall:
 	rm -f $(DESTDIR)$(libdir)/librushlight.a $(DESTDIR)$(libdir)/librushlight.so $(DESTDIR)$(libdir)/librushlight.so.1

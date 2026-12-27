@@ -14,6 +14,6 @@ target="127.0.0.1:80"
 
 # The user it runs as.  Create it, and make the key file its own, mode 0600:
 #   adduser -S -D -H rushlight
-#   chown rushlight @sysconfdir@/rushlight/keys
+#   chown rushlight __SYSCONFDIR__/rushlight/keys
 #user="rushlight"
-#keyfile="@sysconfdir@/rushlight/keys"
+#keyfile="__SYSCONFDIR__/rushlight/keys"

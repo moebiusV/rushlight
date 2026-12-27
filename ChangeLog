@@ -1,3 +1,8 @@
+2026-12-27  David Walther
+
+	* openrc/, Makefile.in: configure replaced the placeholders that install-openrc was to fill in, so the installed service
+	could not start.  Use other ones; test it.
+
 2026-12-26  David Walther
 
 	* src/link.c, src/rushlight-link.h, src/librushlight.c: a tunnel as a non-blocking object.
