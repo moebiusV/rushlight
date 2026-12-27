@@ -32,6 +32,10 @@
 #define RUSH_DECL_ONLY 0
 #endif
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 enum {
     RUSH_KEY = 32, RUSH_ID = 8, RUSH_TAG = 16,
     RUSH_HELLO = 4 + 1 + RUSH_ID + 32 + 16,           /* the client's hello: its public key and its proof */
@@ -59,6 +63,14 @@ static inline void rush_wipe(void *p, size_t n) { volatile uint8_t *v = (volatil
 /* wipe both directions of a session */
 static inline void rush_session_wipe(RushSession *s) { rush_wipe(s, sizeof *s); }
 
+/* 1 if equal, in a time that does not depend on where they differ */
+static inline int rush_equal(const uint8_t *a, const uint8_t *b, size_t n)
+{
+    unsigned d = 0;
+    for (size_t i = 0; i < n; i++) d |= (unsigned)(a[i] ^ b[i]);
+    return d == 0;
+}
+
 #if RUSH_DECL_ONLY
 
 RUSH_API void rush_client_hello(RushClient *c, const uint8_t id[RUSH_ID], const uint8_t seed[32],
@@ -73,14 +85,6 @@ RUSH_API long rush_record_len(const uint8_t len[RUSH_LEN]);
 RUSH_API int  rush_open(RushDir *d, uint8_t *rec, size_t n);
 
 #else /* !RUSH_DECL_ONLY */
-
-/* 1 if equal, in a time that does not depend on where they differ */
-RUSH_INTERNAL int rush_equal(const uint8_t *a, const uint8_t *b, size_t n)
-{
-    unsigned d = 0;
-    for (size_t i = 0; i < n; i++) d |= (unsigned)(a[i] ^ b[i]);
-    return d == 0;
-}
 
 RUSH_INTERNAL uint32_t rush_le32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
 RUSH_INTERNAL void rush_put_le32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
@@ -666,5 +670,9 @@ RUSH_API int rush_open(RushDir *d, uint8_t *rec, size_t n)
 }
 
 #endif /* !RUSH_DECL_ONLY */
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* RUSH_H */

@@ -85,6 +85,7 @@ check: rushlight $(TESTPROGS)
 	./test_link
 	@if [ -n "@OSSLTEST@" ]; then ./test_ossl; fi
 	sh tests/test_tunnel.sh
+	sh tests/test_cxx.sh "$(LDFLAGS)" "$(LIBS)"
 
 # needs clang's libFuzzer; never part of all or check
 fuzz:
