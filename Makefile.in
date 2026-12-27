@@ -96,7 +96,9 @@ fuzz:
 install: all
 	mkdir -p $(DESTDIR)$(libdir)/pkgconfig
 	cp librushlight.a $(DESTDIR)$(libdir)/librushlight.a
+	chmod 644 $(DESTDIR)$(libdir)/librushlight.a
 	cp rushlight.pc $(DESTDIR)$(libdir)/pkgconfig/rushlight.pc
+	chmod 644 $(DESTDIR)$(libdir)/pkgconfig/rushlight.pc
 	if [ -n "$(SHLIB)" ]; then cp $(SHLIB) $(DESTDIR)$(libdir)/$(SHLIB) && chmod 755 $(DESTDIR)$(libdir)/$(SHLIB) && ln -sf $(SHLIB) $(DESTDIR)$(libdir)/librushlight.so; fi
 	mkdir -p $(DESTDIR)$(bindir) $(DESTDIR)$(includedir) $(DESTDIR)$(mandir)/man1 $(DESTDIR)$(mandir)/man3 $(DESTDIR)$(mandir)/man5 $(DESTDIR)$(mandir)/man7 $(DESTDIR)$(docdir)/examples
 	cp rushlight $(DESTDIR)$(bindir)/rushlight
@@ -111,6 +113,10 @@ install: all
 	cp man/rushlight-examples.7 $(DESTDIR)$(mandir)/man7/rushlight-examples.7
 	for f in $(EXAMPLES); do cp examples/$$f $(DESTDIR)$(docdir)/examples/$$f || exit 1; done
 	sed -e 's|^includedir = .*|includedir = $(includedir)|' examples/Makefile > $(DESTDIR)$(docdir)/examples/Makefile
+	for f in $(EXAMPLES) Makefile; do chmod 644 $(DESTDIR)$(docdir)/examples/$$f || exit 1; done
+	chmod 644 $(DESTDIR)$(includedir)/rushlight.h $(DESTDIR)$(includedir)/rushlight-link.h
+	chmod 644 $(DESTDIR)$(mandir)/man1/rushlight.1 $(DESTDIR)$(mandir)/man3/rushlight.h.3 $(DESTDIR)$(mandir)/man3/rushlight-link.h.3
+	chmod 644 $(DESTDIR)$(mandir)/man5/rushlight-keys.5 $(DESTDIR)$(mandir)/man7/rushlight-protocol.7 $(DESTDIR)$(mandir)/man7/rushlight-examples.7
 
 SYSCONFDIR = @sysconfdir@
 
@@ -120,6 +126,7 @@ install-openrc:
 	sed -e 's|__BINDIR__|$(bindir)|g' -e 's|__SYSCONFDIR__|$(SYSCONFDIR)|g' openrc/rushlight.initd > $(DESTDIR)$(SYSCONFDIR)/init.d/rushlight
 	chmod 755 $(DESTDIR)$(SYSCONFDIR)/init.d/rushlight
 	sed -e 's|__SYSCONFDIR__|$(SYSCONFDIR)|g' openrc/rushlight.confd > $(DESTDIR)$(SYSCONFDIR)/conf.d/rushlight
+	chmod 644 $(DESTDIR)$(SYSCONFDIR)/conf.d/rushlight
 
 uninstall:
 	rm -f $(DESTDIR)$(libdir)/librushlight.a $(DESTDIR)$(libdir)/librushlight.so $(DESTDIR)$(libdir)/librushlight.so.1

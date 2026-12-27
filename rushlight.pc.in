@@ -6,4 +6,5 @@ Name: rushlight
 Description: a lightweight encrypted, authenticated tunnel
 Version: @VERSION@
 Libs: -L${libdir} -lrushlight
+Libs.private: @LIBS@
 Cflags: -I${includedir}

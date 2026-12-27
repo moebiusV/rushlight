@@ -139,5 +139,5 @@ sed -e "s|@VERSION@|$VERSION|g" -e "s|@CC@|$CC|g" -e "s|@AR@|$AR|g" -e "s|@RANLI
     -e "s|@prefix@|$prefix|g" -e "s|@bindir@|$bindir|g" -e "s|@includedir@|$includedir|g" -e "s|@mandir@|$mandir|g" -e "s|@docdir@|$docdir|g" -e "s|@sysconfdir@|$sysconfdir|g" -e "s|@libdir@|$libdir|g" -e "s|@SHLIB@|$shlib|g" \
     "$srcdir/Makefile.in" > Makefile
 sed -e "s|@VERSION@|$VERSION|g" -e "s|@prefix@|$prefix|g" -e "s|@libdir@|$libdir|g" -e "s|@includedir@|$includedir|g" \
-    "$srcdir/rushlight.pc.in" > rushlight.pc
+    -e "s|@LIBS@|${LIBS:-}|g" "$srcdir/rushlight.pc.in" > rushlight.pc
 echo "wrote Makefile and rushlight.pc"
