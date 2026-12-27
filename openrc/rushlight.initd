@@ -3,21 +3,28 @@
 # rushlight.NAME and give it __SYSCONFDIR__/conf.d/rushlight.NAME.
 
 : ${mode:=serve}
-: ${user:=rushlight}
+: ${user=rushlight}
 : ${keyfile:=__SYSCONFDIR__/rushlight/keys}
 
 description="rushlight encrypted tunnel ($mode)"
 supervisor=supervise-daemon
 command="__BINDIR__/rushlight"
-command_args="$mode -l '$listen' ${target:+-t '$target'} ${name:+-n '$name'} -k '$keyfile' -u '$user'"
+command_args="$mode ${listen:+-l '$listen'} ${target:+-t '$target'} ${keyname:+-n '$keyname'} -k '$keyfile' ${user:+-u '$user'}"
+error_logger="logger -t $RC_SVCNAME -p daemon.info"
 
 depend() {
 	need net
+	use logger
+	after firewall
 }
 
 start_pre() {
-	if [ -z "$listen" ]; then
+	if [ "$mode" != connect ] && [ -z "$listen" ]; then
 		eerror "set listen in __SYSCONFDIR__/conf.d/$RC_SVCNAME"
+		return 1
+	fi
+	if [ ! -f "$keyfile" ]; then
+		eerror "no key file $keyfile: make one with rushlight new-key or add-key"
 		return 1
 	fi
 }

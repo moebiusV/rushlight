@@ -157,6 +157,12 @@ echo hello | $h send $cl_port > "$d/out" 2>/dev/null; [ $? -ne 0 ]; ok $? "a ser
 make -s -C "$top" install-openrc DESTDIR="$d/dest" >/dev/null 2>&1; ok $? "install-openrc"
 grep -r '__BINDIR__\|__SYSCONFDIR__\|@bindir@\|@sysconfdir@' "$d/dest" >/dev/null; [ $? -ne 0 ]; ok $? "and leaves no placeholder"
 grep -r '^command="/.*/rushlight"' "$d/dest" >/dev/null; ok $? "and the command is a path"
+init=$(find "$d/dest" -type f -path '*/init.d/rushlight') confd=$(find "$d/dest" -type f -path '*/conf.d/rushlight')
+sh -n "$init" && sh -n "$confd"; ok $? "and the shell reads them"
+# the command line the service would run, with the settings given after its own
+args() { sh -c 'RC_SVCNAME=rushlight; . "$2"; eval "$3"; . "$1"; eval "set -- $command_args"; echo "$*"' sh "$init" "$confd" "$1"; }
+case $(args '') in "serve -l *:7000 -t 127.0.0.1:80 -k "*" -u rushlight") true ;; *) false ;; esac; ok $? "the default command line"
+case $(args 'mode=connect listen= target= keyname=box user=') in "connect -n box -k "*/keys) true ;; *) false ;; esac; ok $? "empty settings are left out"
 
 echo "$n checks, $fails failed"
 if [ $fails -ne 0 ]; then cat "$d/serve.log" "$d/connect.log"; exit 1; fi

@@ -3,16 +3,16 @@
 # serve or connect
 mode="serve"
 
-# -l: ADDR:PORT, or for connect the path of a Unix socket
+# -l: ADDR:PORT, or for connect the path of a Unix socket; connect may leave it empty (NAME.sock beside the key file)
 listen="*:7000"
 
 # -t: where serve passes connections on to; for connect the server, if the key file does not name it
 target="127.0.0.1:80"
 
-# connect: which key, if the file holds more than one
-#name=""
+# -n: connect: which key, if the file holds more than one
+#keyname=""
 
-# The user it runs as.  Create it, and make the key file its own, mode 0600:
+# The user it runs as; user="" leaves -u out.  Create it, and make the key file its own, mode 0600:
 #   adduser -S -D -H rushlight
 #   chown rushlight __SYSCONFDIR__/rushlight/keys
 #user="rushlight"

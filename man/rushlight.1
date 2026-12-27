@@ -108,7 +108,7 @@ the key file, instead of the one under FILES.
 .TP
 .BI \-u " USER"
 run as USER and its group once listening; a Unix socket to listen on is made as that user.  The key file must be
-USER's.  This needs to be started as root.
+USER's.  This needs to be started as root, or as USER already, when there is nothing to give up.
 .TP
 .BR \-h ", " \-\-help
 as the first argument: help, and exit.
@@ -146,6 +146,20 @@ needs no privilege: run it as a user of its own, not as root, or give
 .BR \-u .
 An OpenRC service is installed by
 .BR "make install\-openrc" .
+Its settings are in
+.IR conf.d/rushlight :
+.BR mode ,
+.BR listen ,
+.BR target ,
+.B keyname
+(as
+.BR \-n ),
+.B keyfile
+and
+.B user
+(empty: no
+.BR \-u ).
+What it says on standard error goes to the system log.
 .PP
 rushlight is lightweight: it is meant for simple jobs that need some security.  What the tunnel carries reaches the service at
 .B \-t
@@ -158,4 +172,5 @@ not from the client's address.
 .BR rushlight\-keys (5),
 .BR rushlight\-protocol (7),
 .BR rushlight\-examples (7),
-.BR rushlight.h (3)
+.BR rushlight.h (3),
+.BR rushlight\-link.h (3)
