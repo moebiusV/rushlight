@@ -1,13 +1,15 @@
 #! /bin/sh
 # configure -- written by hand: an old box needs only sh, make and a C compiler.
 #
-#   ./configure [--prefix=DIR] [--bindir=DIR] [--libdir=DIR] [--includedir=DIR] [--mandir=DIR] [--docdir=DIR] [CC=...] [CFLAGS=...] [LDFLAGS=...]
+#   ./configure [--prefix=DIR] [--bindir=DIR] [--libdir=DIR] [--includedir=DIR] [--mandir=DIR] [--docdir=DIR] [CC=...] [AR=...] [RANLIB=...] [CFLAGS=...] [LDFLAGS=...]
 #   The other standard options of an autoconf configure are accepted and have no effect, so that a packager's usual call works.
 set -e
 VERSION=0.3.0
 prefix=/usr/local
 bindir= libdir= includedir= mandir= docdir= build= host= sysconfdir=
 cc_given=${CC:-}
+ar_given=${AR:-}
+ranlib_given=${RANLIB:-}
 CPPFLAGS=${CPPFLAGS:-}
 CFLAGS=${CFLAGS:--O2}
 LDFLAGS=${LDFLAGS:-}
@@ -25,6 +27,8 @@ for a in "$@"; do
     CPPFLAGS=*) CPPFLAGS=${a#*=} ;;
     LIBS=*) userlibs=${a#*=} ;;
     CC=*) cc_given=${a#*=} ;;
+    AR=*) ar_given=${a#*=} ;;
+    RANLIB=*) ranlib_given=${a#*=} ;;
     CFLAGS=*) CFLAGS=${a#*=} ;;
     LDFLAGS=*) LDFLAGS=${a#*=} ;;
     -h|--help) sed -n '2,5p' "$0"; exit 0 ;;
@@ -42,6 +46,14 @@ done
 if [ -n "$cc_given" ]; then CC=$cc_given
 elif [ -n "$host" ] && [ "$host" != "$build" ] && command -v "$host-gcc" >/dev/null 2>&1; then CC=$host-gcc
 else CC=cc; fi
+# and likewise the archiver and ranlib
+tool() {
+    if [ -n "$1" ]; then echo "$1"
+    elif [ -n "$host" ] && [ "$host" != "$build" ] && command -v "$host-$2" >/dev/null 2>&1; then echo "$host-$2"
+    else echo "$2"; fi
+}
+AR=$(tool "$ar_given" ar)
+RANLIB=$(tool "$ranlib_given" ranlib)
 CFLAGS="$CFLAGS${CPPFLAGS:+ $CPPFLAGS}"
 [ -n "$bindir" ] || bindir=$prefix/bin
 [ -n "$libdir" ] || libdir=$prefix/lib
@@ -122,7 +134,7 @@ printf 'checking for an OpenSSL to test the ciphers against... '
 if try "$std $features" '#include <openssl/evp.h>
 int main(void) { return !EVP_chacha20_poly1305(); }' -lcrypto; then openssl=test_ossl; echo yes; else openssl=; echo "no (make check leaves that test out)"; fi
 
-sed -e "s|@VERSION@|$VERSION|g" -e "s|@CC@|$CC|g" -e "s|@CFLAGS@|$std $features $CFLAGS -Wall|g" -e "s|@LDFLAGS@|$LDFLAGS|g" \
+sed -e "s|@VERSION@|$VERSION|g" -e "s|@CC@|$CC|g" -e "s|@AR@|$AR|g" -e "s|@RANLIB@|$RANLIB|g" -e "s|@CFLAGS@|$std $features $CFLAGS -Wall|g" -e "s|@LDFLAGS@|$LDFLAGS|g" \
     -e "s|@LIBS@|${LIBS:-}|g" -e "s|@RANDOM@|$random|g" -e "s|@SANDBOX@|$sandbox|g" -e "s|@OSSLTEST@|$openssl|g" \
     -e "s|@prefix@|$prefix|g" -e "s|@bindir@|$bindir|g" -e "s|@includedir@|$includedir|g" -e "s|@mandir@|$mandir|g" -e "s|@docdir@|$docdir|g" -e "s|@sysconfdir@|$sysconfdir|g" -e "s|@libdir@|$libdir|g" -e "s|@SHLIB@|$shlib|g" \
     "$srcdir/Makefile.in" > Makefile

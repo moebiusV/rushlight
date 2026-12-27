@@ -10,7 +10,8 @@ includedir = @includedir@
 mandir = @mandir@
 docdir = @docdir@
 libdir = @libdir@
-AR = ar
+AR = @AR@
+RANLIB = @RANLIB@
 SHLIB = @SHLIB@
 DESTDIR =
 FUZZTIME = 60
@@ -31,7 +32,7 @@ rushlight: $(OBJS) librushlight.a
 librushlight.a: $(LIBOBJS)
 	rm -f librushlight.a
 	$(AR) rc librushlight.a $(LIBOBJS)
-	-ranlib librushlight.a
+	-$(RANLIB) librushlight.a
 librushlight.so.1: $(PICOBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -shared -Wl,-soname,librushlight.so.1 -o librushlight.so.1 $(PICOBJS) $(LIBS)
 link.o: src/link.c $(HDRS)
