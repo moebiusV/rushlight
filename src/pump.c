@@ -77,7 +77,7 @@ static size_t seal(RushSession *s, unsigned char *buf, int type, size_t data)
     return RUSH_LEN + data + 1 + RUSH_TAG;
 }
 
-int pump(int plain, int wire, RushSession *s, int (*allowed)(void *), void *arg)
+int pump(int plain, int wire, RushSession *s, long long stall_ms, int (*allowed)(void *), void *arg)
 {
     static unsigned char out[FRAME], in[FRAME];
     size_t outn = 0, outoff = 0;                       /* the record going to the wire */
@@ -85,7 +85,7 @@ int pump(int plain, int wire, RushSession *s, int (*allowed)(void *), void *arg)
     const unsigned char *pp = NULL;                    /* what of it still goes to the plain side */
     size_t pleft = 0;
     int local_eof = 0, eof_sent = 0, remote_eof = 0, plain_shut = 0, rc = -1;
-    long long now = pump_now_ms(), last_tx = now, last_rx = now, last_check = now;
+    long long now = pump_now_ms(), last_tx = now, last_rx = now, last_check = now, moved = now;
 
     pump_nonblock(plain); pump_nonblock(wire);
     for (;;) {
@@ -107,6 +107,7 @@ int pump(int plain, int wire, RushSession *s, int (*allowed)(void *), void *arg)
         if (remote_eof && !pleft && !plain_shut) { shutdown(plain, SHUT_WR); plain_shut = 1; }
         if (eof_sent && outoff == outn && plain_shut) break;
         if (!pleft && now - last_rx >= IDLE_MS) goto done;
+        if (pleft && now - moved >= stall_ms) goto done;    /* the plain side has stopped taking data */
         if (now - last_check >= CHECK_MS) {
             if (allowed && !allowed(arg)) goto done;
             last_check = now;
@@ -130,7 +131,7 @@ int pump(int plain, int wire, RushSession *s, int (*allowed)(void *), void *arg)
         }
         if (pleft && (p[0].revents & (POLLOUT | POLLHUP | POLLERR))) {
             k = write(plain, pp, pleft);
-            if (k > 0) { pp += k; pleft -= (size_t)k; if (!pleft) last_rx = pump_now_ms(); }
+            if (k > 0) { pp += k; pleft -= (size_t)k; moved = pump_now_ms(); if (!pleft) last_rx = moved; }
             else if (k < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) goto done;
         }
         if (outoff < outn && (p[1].revents & (POLLOUT | POLLHUP | POLLERR))) {
@@ -151,7 +152,7 @@ int pump(int plain, int wire, RushSession *s, int (*allowed)(void *), void *arg)
                 size_t n = need - RUSH_LEN - RUSH_TAG;
                 if (rush_open(&s->recv, in, n) != 0) goto done;
                 last_rx = pump_now_ms();
-                if (in[RUSH_LEN] == RUSH_REC_DATA && !remote_eof) { pp = in + RUSH_LEN + 1; pleft = n - 1; }
+                if (in[RUSH_LEN] == RUSH_REC_DATA && !remote_eof) { pp = in + RUSH_LEN + 1; pleft = n - 1; moved = last_rx; }
                 else if (in[RUSH_LEN] == RUSH_REC_EOF && !remote_eof && n == 1) remote_eof = 1;
                 else if (!(in[RUSH_LEN] == RUSH_REC_PING && n == 1)) goto done;
                 got = 0; need = RUSH_LEN;

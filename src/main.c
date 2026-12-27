@@ -8,6 +8,8 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
+#include <pwd.h>
 #include <netdb.h>
 #include <poll.h>
 #include <signal.h>
@@ -20,6 +22,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <netinet/in.h>
 #include "keys.h"
@@ -30,7 +33,9 @@
 #include "version.h"
 
 enum { MAX_CONN = 64, MAX_UNPROVEN = 16, MAX_UNPROVEN_PER_IP = 2, HANDSHAKE_MS = 5000, MAX_LISTEN = 8 };
+enum { STALL_MS = 600000 };                             /* ten minutes without the plain side taking a byte */
 
+/* a TCP address, or a Unix socket: then port is empty and host is its path */
 struct addr { char host[256]; char port[16]; };
 
 struct peer_ip {
@@ -43,15 +48,17 @@ struct conf {
     struct addr listen, target;
     char keyfile[1024];
     const char *name;                                  /* connect: the key to use */
+    const char *user;                                  /* run as this user once listening */
 };
 
 static int chld_pipe[2] = { -1, -1 };
+static volatile sig_atomic_t stopping;
 
-static void on_sigchld(int sig)
+static void on_signal(int sig)
 {
     int saved = errno;
     char b = 1;
-    (void)sig;
+    if (sig != SIGCHLD) stopping = 1;
     if (chld_pipe[1] >= 0) {
         ssize_t r = write(chld_pipe[1], &b, 1);
         (void)r;
@@ -69,11 +76,18 @@ static void say(const char *fmt, ...)
     fputc('\n', stderr);
 }
 
-/* "host:port", "[address]:port", "*:port" or a port alone (this machine only) */
+/* "host:port", "[address]:port", "*:port", a port alone (this machine only), or a path with a / in it (a Unix socket) */
 static int parse_addr(const char *s, struct addr *a)
 {
     const char *colon = strrchr(s, ':'), *h = s;
     size_t n;
+    if (strchr(s, '/')) {
+        struct sockaddr_un u;
+        if (strlen(s) >= sizeof u.sun_path || strlen(s) >= sizeof a->host) return -1;
+        snprintf(a->host, sizeof a->host, "%s", s);
+        a->port[0] = 0;
+        return 0;
+    }
     if (!colon) snprintf(a->host, sizeof a->host, "127.0.0.1");
     else {
         n = (size_t)(colon - s);
@@ -98,6 +112,36 @@ static struct addrinfo *lookup(const struct addr *a, int passive)
     hints.ai_flags = passive ? AI_PASSIVE : 0;
     if (getaddrinfo(host, a->port, &hints, &res) != 0) return NULL;
     return res;
+}
+
+static void unix_address(const struct addr *a, struct sockaddr_un *u)
+{
+    memset(u, 0, sizeof *u);
+    u->sun_family = AF_UNIX;
+    memcpy(u->sun_path, a->host, strlen(a->host));     /* parse_addr has checked the length */
+}
+
+/* a socket that only its owner can use.  One that nothing answers on is left over from an earlier run and is replaced. */
+static int listen_unix(const struct addr *a)
+{
+    struct sockaddr_un u;
+    struct stat st;
+    mode_t old;
+    int fd, rc, err;
+    unix_address(a, &u);
+    if (lstat(a->host, &st) == 0 && S_ISSOCK(st.st_mode) && (fd = socket(AF_UNIX, SOCK_STREAM, 0)) >= 0) {
+        if (connect(fd, (struct sockaddr *)&u, sizeof u) != 0 && errno == ECONNREFUSED) unlink(a->host);
+        close(fd);
+    }
+    if ((fd = socket(AF_UNIX, SOCK_STREAM, 0)) < 0) { say("socket: %s", strerror(errno)); return -1; }
+    old = umask(0177);
+    rc = bind(fd, (struct sockaddr *)&u, sizeof u);
+    err = errno;
+    umask(old);
+    if (rc == 0 && listen(fd, 16) == 0) { pump_nonblock(fd); return fd; }
+    say("cannot listen on %s: %s", a->host, strerror(rc ? err : errno));
+    close(fd);
+    return -1;
 }
 
 /* bind all addresses returned by getaddrinfo (up to cap); returns number of listening sockets */
@@ -128,9 +172,16 @@ static int listen_on(const struct addr *a, int *fds, int cap)
 
 static int dial(const struct addr *a)
 {
-    struct addrinfo *res = lookup(a, 0), *p;
+    struct addrinfo *res, *p;
     long long deadline = pump_now_ms() + HANDSHAKE_MS;
     int fd = -1;
+    if (!a->port[0]) {
+        struct sockaddr_un u;
+        unix_address(a, &u);
+        if ((fd = socket(AF_UNIX, SOCK_STREAM, 0)) >= 0 && connect(fd, (struct sockaddr *)&u, sizeof u) != 0) { close(fd); fd = -1; }
+        return fd;
+    }
+    res = lookup(a, 0);
     for (p = res; p && fd < 0; p = p->ai_next) {
         long long left = deadline - pump_now_ms();
         int f, err = 0;
@@ -154,11 +205,12 @@ static int dial(const struct addr *a)
     return fd;
 }
 
-/* a connection that is cut off must not look like one that ended */
-static void reset_on_close(int fd)
+/* A connection that is cut off must not look like one that ended.  This is set before the first byte is carried and cleared after a proper
+ * end, so that a process that is stopped or killed resets too.  A Unix socket has no reset. */
+static void reset_on_close(int fd, int on)
 {
     struct linger l;
-    l.l_onoff = 1; l.l_linger = 0;
+    l.l_onoff = on; l.l_linger = 0;
     setsockopt(fd, SOL_SOCKET, SO_LINGER, &l, sizeof l);
 }
 
@@ -243,6 +295,24 @@ static int hide_files(const char *keyfile)
     return 0;
 }
 
+/* what a process that dials needs: a Unix socket is a promise of its own */
+static const char *dialing(const struct conf *c)
+{
+    return c->target.port[0] ? "stdio rpath inet dns" : "stdio rpath inet unix";
+}
+
+/* become this user and its group, and no other; -1 if that cannot be done */
+static int drop_to(const char *user)
+{
+    struct passwd *pw = getpwnam(user);
+    gid_t gid;
+    uid_t uid;
+    if (!pw) { say("-u %s: no such user", user); return -1; }
+    gid = pw->pw_gid; uid = pw->pw_uid;
+    if (setgroups(1, &gid) != 0 || setgid(gid) != 0 || setuid(uid) != 0) { say("-u %s: %s", user, strerror(errno)); return -1; }
+    return 0;
+}
+
 /* serve: one connection from a client; proven_fd is closed once the client has shown that it holds a key */
 static void serve_one(const struct conf *c, int wire, int proven_fd)
 {
@@ -252,7 +322,7 @@ static void serve_one(const struct conf *c, int wire, int proven_fd)
     RushSession s;
     int known, rc, plain;
 
-    if (confine("stdio rpath inet dns") != 0) return;
+    if (confine(dialing(c)) != 0) return;
     pump_nonblock(wire);
     memset(&w, 0, sizeof w);
     memset(&s, 0, sizeof s);
@@ -277,8 +347,10 @@ static void serve_one(const struct conf *c, int wire, int proven_fd)
     close(proven_fd);
     say("%s connected", w.key.name);
     if ((plain = dial(&c->target)) < 0) { say("cannot reach %s:%s", c->target.host, c->target.port); goto done; }
-    if (confine("stdio rpath inet") != 0) { reset_on_close(plain); close(plain); goto done; }   /* inet: for SO_LINGER */
-    if (pump(plain, wire, &s, still_allowed, &w) != 0) { reset_on_close(plain); say("%s: the connection was cut off", w.key.name); }
+    reset_on_close(plain, 1);
+    if (confine("stdio rpath inet") != 0) { close(plain); goto done; }   /* inet: for SO_LINGER */
+    if (pump(plain, wire, &s, STALL_MS, still_allowed, &w) == 0) reset_on_close(plain, 0);
+    else say("%s: the connection was cut off", w.key.name);
     close(plain);
 done:
     rush_wipe(eph, sizeof eph); rush_wipe(secret, sizeof secret);
@@ -298,7 +370,8 @@ static void connect_one(const struct conf *c, int plain)
     memset(&k, 0, sizeof k);
     memset(&cl, 0, sizeof cl);
     memset(&s, 0, sizeof s);
-    if (confine("stdio rpath inet dns") != 0) goto done;
+    reset_on_close(plain, 1);
+    if (confine(dialing(c)) != 0) goto done;
     if (find_key(c->keyfile, NULL, c->name, &k) != 0) { say("no key: %s", c->keyfile); goto done; }
     if ((wire = dial(&c->target)) < 0) { say("cannot reach %s:%s", c->target.host, c->target.port); goto done; }
     if (confine("stdio inet") != 0) goto done;
@@ -311,10 +384,10 @@ static void connect_one(const struct conf *c, int plain)
     if (rush_client_finish(&cl, reply, &s) != 0) { say("the server does not accept the key \"%s\"", k.name); goto done; }
     first[RUSH_LEN] = RUSH_REC_PING;
     if (rush_seal(&s.send, first, 1) != 0 || pump_write_by(wire, first, sizeof first, deadline) != 0) { say("no answer from the server"); goto done; }
-    ok = pump(plain, wire, &s, NULL, NULL) == 0;
+    ok = pump(plain, wire, &s, STALL_MS, NULL, NULL) == 0;
     if (!ok) say("the connection was cut off (a key that the server has removed, or the network)");
 done:
-    if (!ok) reset_on_close(plain);
+    if (ok) reset_on_close(plain, 0);
     if (wire >= 0) close(wire);
     rush_wipe(eph, sizeof eph);
     rush_wipe(&k, sizeof k); rush_session_wipe(&s); rush_wipe(&cl, sizeof cl);
@@ -348,6 +421,8 @@ static int run(const struct conf *c)
     int pipes[MAX_CONN], ls[MAX_LISTEN], nls, n = 0, i, k;
     struct peer_ip peers[MAX_CONN];
     struct sigaction sa;
+    sigset_t stops, before;
+    int local = !c->listen.port[0];
 
     if (pipe(chld_pipe) != 0) { say("pipe: %s", strerror(errno)); return 1; }
     pump_nonblock(chld_pipe[0]);
@@ -355,20 +430,37 @@ static int run(const struct conf *c)
     fcntl(chld_pipe[0], F_SETFD, FD_CLOEXEC);
     fcntl(chld_pipe[1], F_SETFD, FD_CLOEXEC);
     memset(&sa, 0, sizeof sa);
-    sa.sa_handler = on_sigchld;
+    sa.sa_handler = on_signal;
     sa.sa_flags = SA_RESTART;
     sigemptyset(&sa.sa_mask);
-    if (sigaction(SIGCHLD, &sa, NULL) != 0) { say("sigaction: %s", strerror(errno)); return 1; }
+    if (sigaction(SIGCHLD, &sa, NULL) != 0 || sigaction(SIGTERM, &sa, NULL) != 0 || sigaction(SIGINT, &sa, NULL) != 0) { say("sigaction: %s", strerror(errno)); return 1; }
 
-    nls = listen_on(&c->listen, ls, MAX_LISTEN);
+    sigemptyset(&stops);
+    sigaddset(&stops, SIGTERM);
+    sigaddset(&stops, SIGINT);
+
+    /* a port is bound while still privileged; a Unix socket is made as the user, so that it is theirs */
+    if (local) {
+        if (c->user && drop_to(c->user) != 0) return 1;
+        nls = (ls[0] = listen_unix(&c->listen)) >= 0;
+    } else nls = listen_on(&c->listen, ls, MAX_LISTEN);
     if (nls == 0) return 1;
-    if (hide_files(c->keyfile) != 0 || confine("stdio rpath inet dns proc") != 0) return 1;
-    say("%s on %s:%s, %s %s:%s", c->serving ? "serving" : "listening", c->listen.host, c->listen.port,
-        c->serving ? "passing on to" : "to the server at", c->target.host, c->target.port);
-    for (;;) {
+    if (c->user && !local && drop_to(c->user) != 0) return 1;
+    if (c->user) {                                     /* fail now, not at the first client, if that user cannot read the keys */
+        struct keys_conf kc;
+        if (keys_read(c->keyfile, &kc) != 0) return 1;
+        keys_conf_free(&kc);
+    }
+    if (!c->target.port[0] && sandbox_unveil(c->target.host, "rw") != 0) { say("unveil %s: %s", c->target.host, strerror(errno)); return 1; }
+    if (hide_files(c->keyfile) != 0) return 1;
+    if (confine(c->target.port[0] ? "stdio rpath inet dns unix proc" : "stdio rpath inet unix proc") != 0) return 1;
+    say("%s on %s%s%s, %s %s%s%s", c->serving ? "serving" : "listening", c->listen.host, local ? "" : ":", c->listen.port,
+        c->serving ? "passing on to" : "to the server at", c->target.host, c->target.port[0] ? ":" : "", c->target.port);
+    while (!stopping) {
         struct pollfd p[MAX_LISTEN + 1 + MAX_CONN];
         reap_children(pids, pipes, peers, &n);
-        for (k = 0; k < nls; k++) { p[k].fd = ls[k]; p[k].events = POLLIN; p[k].revents = 0; }
+        /* connect is one tunnel: while it is in use the next connection waits to be accepted */
+        for (k = 0; k < nls; k++) { p[k].fd = c->serving || n == 0 ? ls[k] : -1; p[k].events = POLLIN; p[k].revents = 0; }
         p[nls].fd = chld_pipe[0]; p[nls].events = POLLIN; p[nls].revents = 0;
         for (i = 0; i < n; i++) { p[nls + 1 + i].fd = pipes[i]; p[nls + 1 + i].events = POLLIN; p[nls + 1 + i].revents = 0; }
         if (poll(p, (nfds_t)(nls + 1 + n), 1000) < 0) { if (errno == EINTR) continue; say("poll: %s", strerror(errno)); return 1; }
@@ -382,7 +474,7 @@ static int run(const struct conf *c)
             struct peer_ip peer;
             int unproven = 0, same_ip = 0, pfd[2] = { -1, -1 }, fd;
             pid_t pid;
-            if (!(p[k].revents & POLLIN)) continue;
+            if (!(p[k].revents & POLLIN) || (!c->serving && n > 0)) continue;
             if ((fd = accept(ls[k], (struct sockaddr *)&ss, &slen)) < 0) {
                 if (errno != EINTR && errno != ECONNABORTED && errno != EAGAIN && errno != EWOULDBLOCK) { say("accept: %s", strerror(errno)); sleep(1); }
                 continue;
@@ -398,10 +490,12 @@ static int run(const struct conf *c)
                 close(fd);
                 continue;
             }
+            sigprocmask(SIG_BLOCK, &stops, &before);   /* so that a child never runs the parent's handler */
             pid = fork();
             if (pid == 0) {
                 int j;
-                signal(SIGCHLD, SIG_DFL);
+                signal(SIGCHLD, SIG_DFL); signal(SIGTERM, SIG_DFL); signal(SIGINT, SIG_DFL);
+                sigprocmask(SIG_SETMASK, &before, NULL);
                 close(chld_pipe[0]); close(chld_pipe[1]);
                 for (j = 0; j < nls; j++) close(ls[j]);
                 for (j = 0; j < n; j++) if (pipes[j] >= 0) close(pipes[j]);
@@ -409,29 +503,37 @@ static int run(const struct conf *c)
                 else connect_one(c, fd);
                 _exit(0);
             }
+            sigprocmask(SIG_SETMASK, &before, NULL);
             close(fd);
             if (c->serving) close(pfd[1]);
             if (pid < 0) { say("fork: %s", strerror(errno)); if (c->serving) close(pfd[0]); continue; }
             pids[n] = pid; pipes[n] = pfd[0]; peers[n] = peer; n++;
         }
     }
+    /* stopping: the tunnels stop with us.  A Unix socket is left behind; the next run replaces it. */
+    for (i = 0; i < n; i++) kill(pids[i], SIGTERM);
+    for (i = 0; i < n; i++) while (waitpid(pids[i], NULL, 0) < 0 && errno == EINTR) continue;
+    say("stopped");
+    return 0;
 }
 
 static void usage(FILE *f)
 {
-    fputs("Usage: rushlight serve -l ADDR:PORT -t ADDR:PORT [-k KEYFILE]\n"
-          "       rushlight connect -l ADDR:PORT [-t HOST:PORT] [-n NAME] [-k KEYFILE]\n"
+    fputs("Usage: rushlight serve -l ADDR:PORT -t ADDR:PORT [-k KEYFILE] [-u USER]\n"
+          "       rushlight connect -l ADDR:PORT [-t HOST:PORT] [-n NAME] [-k KEYFILE] [-u USER]\n"
           "       rushlight new-key NAME [-s HOST:PORT] [-k KEYFILE]\n"
           "       rushlight add-key FILE|- [-k KEYFILE]\n"
           "       rushlight del-key NAME [-k KEYFILE]\n"
           "       rushlight embed [-n NAME] [-k KEYFILE]\n"
           "An encrypted tunnel that needs no TLS library.\n\n"
           "  serve      take rushlight connections on -l and pass them on in the clear to -t\n"
-          "  connect    take plain connections on -l and carry them to the serve at -t\n"
+          "  connect    take plain connections on -l, one at a time, and carry them to the serve at -t\n"
           "  new-key    make a key, add it to the key file and print the copy for the other machine\n"
           "  add-key    add the key of such a copy (- is standard input)\n"
           "  del-key    remove a key from the key file\n"
           "  embed      print a key as C, to build into a program\n\n"
+          "  -u USER        run as USER once listening (when started as root)\n"
+          "  A -l or -t of serve, or a -l of connect, with a / in it is a Unix socket.\n\n"
           "  -h, --help     display this help and exit\n"
           "  -V, --version  output version information and exit\n\n"
           "See rushlight(1).  Report bugs at https://github.com/moebiusV/rushlight/issues\n", f);
@@ -454,12 +556,13 @@ int main(int argc, char **argv)
         arg = argv[1];
         argc--; argv++;
     } else if (strcmp(cmd, "serve") && strcmp(cmd, "connect") && strcmp(cmd, "embed")) { usage(stderr); return 2; }
-    while ((opt = getopt(argc, argv, "l:t:k:n:s:")) != -1) {
+    while ((opt = getopt(argc, argv, "l:t:k:n:s:u:")) != -1) {
         if (opt == 'l') listen_arg = optarg;
         else if (opt == 't') target = optarg;
         else if (opt == 'k') keyfile = optarg;
         else if (opt == 'n') c.name = optarg;
         else if (opt == 's') server = optarg;
+        else if (opt == 'u') c.user = optarg;
         else { usage(stderr); return 2; }
     }
     if (optind != argc) { usage(stderr); return 2; }

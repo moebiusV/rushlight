@@ -14,7 +14,7 @@ FUZZTIME = 60
 
 OBJS = main.o keys.o pump.o keys_conf.o random_@RANDOM@.o sandbox_@SANDBOX@.o
 HDRS = src/rushlight.h src/keys.h src/keys_conf.h src/pump.h src/random.h src/sandbox.h src/version.h
-TESTPROGS = test_vectors helper test_client @OSSLTEST@
+TESTPROGS = test_vectors test_pump helper test_client @OSSLTEST@
 EXAMPLES = README client.c server.c record.h
 
 all: rushlight
@@ -45,6 +45,8 @@ test_vectors: tests/test_vectors.c src/rushlight.h random_@RANDOM@.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -Isrc -o test_vectors tests/test_vectors.c random_@RANDOM@.o $(LIBS)
 test_ossl: tests/test_ossl.c src/rushlight.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -Isrc -o test_ossl tests/test_ossl.c -lcrypto $(LIBS)
+test_pump: tests/test_pump.c src/rushlight.h src/pump.h pump.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -Isrc -o test_pump tests/test_pump.c pump.o $(LIBS)
 helper: tests/helper.c
 	$(CC) $(CFLAGS) $(LDFLAGS) -o helper tests/helper.c $(LIBS)
 
@@ -59,6 +61,7 @@ test_client: examples/client.c examples/server.c examples/record.h src/rushlight
 
 check: rushlight $(TESTPROGS)
 	./test_vectors
+	./test_pump
 	@if [ -n "@OSSLTEST@" ]; then ./test_ossl; fi
 	sh tests/test_tunnel.sh
 
@@ -80,6 +83,15 @@ install: rushlight
 	for f in $(EXAMPLES); do cp examples/$$f $(DESTDIR)$(docdir)/examples/$$f || exit 1; done
 	sed -e 's|^includedir = .*|includedir = $(includedir)|' examples/Makefile > $(DESTDIR)$(docdir)/examples/Makefile
 
+SYSCONFDIR = @sysconfdir@
+
+# the OpenRC service, for the systems that have OpenRC; not part of install
+install-openrc:
+	mkdir -p $(DESTDIR)$(SYSCONFDIR)/init.d $(DESTDIR)$(SYSCONFDIR)/conf.d
+	sed -e 's|@bindir@|$(bindir)|g' -e 's|@sysconfdir@|$(SYSCONFDIR)|g' openrc/rushlight.initd > $(DESTDIR)$(SYSCONFDIR)/init.d/rushlight
+	chmod 755 $(DESTDIR)$(SYSCONFDIR)/init.d/rushlight
+	sed -e 's|@sysconfdir@|$(SYSCONFDIR)|g' openrc/rushlight.confd > $(DESTDIR)$(SYSCONFDIR)/conf.d/rushlight
+
 uninstall:
 	rm -f $(DESTDIR)$(bindir)/rushlight $(DESTDIR)$(includedir)/rushlight.h $(DESTDIR)$(mandir)/man1/rushlight.1
 	rm -f $(DESTDIR)$(mandir)/man3/rushlight.h.3 $(DESTDIR)$(mandir)/man5/rushlight-keys.5 $(DESTDIR)$(mandir)/man7/rushlight-protocol.7
@@ -88,7 +100,7 @@ uninstall:
 	-rmdir $(DESTDIR)$(docdir)/examples $(DESTDIR)$(docdir)
 
 clean:
-	rm -f rushlight test_vectors test_ossl helper fuzz_rushlight test_client test_server *.o
+	rm -f rushlight test_vectors test_pump test_ossl helper fuzz_rushlight test_client test_server *.o
 	rm -f examples/client examples/server examples/key.h.tmp
 	rm -rf embed_test.d
 
@@ -96,7 +108,7 @@ distclean: clean
 	rm -f examples/key.h
 	rm -f Makefile rushlight-$(VERSION).tar.gz
 
-DISTFILES = AUTHORS COPYING ChangeLog HACKING INSTALL Makefile.in NEWS README.md configure docs examples man src tests tools
+DISTFILES = AUTHORS COPYING ChangeLog HACKING INSTALL Makefile.in NEWS README.md configure docs examples man openrc src tests tools
 
 dist:
 	grep '"$(VERSION)"' src/version.h >/dev/null

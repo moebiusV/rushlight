@@ -6,7 +6,7 @@
 set -e
 VERSION=0.3.0
 prefix=/usr/local
-bindir= libdir= includedir= mandir= docdir= build= host=
+bindir= libdir= includedir= mandir= docdir= build= host= sysconfdir=
 cc_given=${CC:-}
 CPPFLAGS=${CPPFLAGS:-}
 CFLAGS=${CFLAGS:--O2}
@@ -19,6 +19,7 @@ for a in "$@"; do
     --mandir=*) mandir=${a#*=} ;;
     --docdir=*) docdir=${a#*=} ;;
     --libdir=*) libdir=${a#*=} ;;
+    --sysconfdir=*) sysconfdir=${a#*=} ;;
     --build=*) build=${a#*=} ;;
     --host=*) host=${a#*=} ;;
     CPPFLAGS=*) CPPFLAGS=${a#*=} ;;
@@ -30,7 +31,7 @@ for a in "$@"; do
     -V|--version) echo "rushlight configure $VERSION"; exit 0 ;;
     # standard options with nothing here to apply to
     --target=*|--program-prefix=*|--program-suffix=*|--program-transform-name=*|--exec-prefix=*|--sbindir=*|--libexecdir=*) ;;
-    --sysconfdir=*|--sharedstatedir=*|--localstatedir=*|--runstatedir=*|--datarootdir=*|--datadir=*|--infodir=*|--localedir=*) ;;
+    --sharedstatedir=*|--localstatedir=*|--runstatedir=*|--datarootdir=*|--datadir=*|--infodir=*|--localedir=*) ;;
     --oldincludedir=*|--htmldir=*|--dvidir=*|--pdfdir=*|--psdir=*|--srcdir=*|--cache-file=*) ;;
     --enable-*|--disable-*|--with-*|--without-*) ;;
     -q|--quiet|--silent|-C|--config-cache|-n|--no-create) ;;
@@ -44,6 +45,7 @@ else CC=cc; fi
 CFLAGS="$CFLAGS${CPPFLAGS:+ $CPPFLAGS}"
 [ -n "$bindir" ] || bindir=$prefix/bin
 [ -n "$libdir" ] || libdir=$prefix/lib
+[ -n "$sysconfdir" ] || sysconfdir=$prefix/etc
 [ -n "$includedir" ] || includedir=$prefix/include
 [ -n "$mandir" ] || mandir=$prefix/share/man
 [ -n "$docdir" ] || docdir=$prefix/share/doc/rushlight
@@ -73,12 +75,14 @@ posix='#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <grp.h>
 #include <netdb.h>
 #include <poll.h>
+#include <pwd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 int main(void) { struct addrinfo h; struct timespec t; char n[8] = "XXXXXX"; memset(&h, 0, sizeof h);
-  clock_gettime(CLOCK_MONOTONIC, &t); (void)fchmod(0, 0600); (void)mkstemp(n); (void)fsync(0); (void)fchown(0, 0, 0); return (int)h.ai_family; }'
+  clock_gettime(CLOCK_MONOTONIC, &t); (void)fchmod(0, 0600); (void)mkstemp(n); (void)fsync(0); (void)fchown(0, 0, 0); (void)setgroups(0, 0); (void)getpwnam("x"); return (int)h.ai_family; }'
 features=none
 LIBS=${userlibs:-}
 for f in "" "-D_DEFAULT_SOURCE" "-D_XOPEN_SOURCE=700 -D_DEFAULT_SOURCE" "-D_GNU_SOURCE"; do
@@ -115,6 +119,6 @@ int main(void) { return !EVP_chacha20_poly1305(); }' -lcrypto; then openssl=test
 
 sed -e "s|@VERSION@|$VERSION|g" -e "s|@CC@|$CC|g" -e "s|@CFLAGS@|$std $features $CFLAGS -Wall|g" -e "s|@LDFLAGS@|$LDFLAGS|g" \
     -e "s|@LIBS@|${LIBS:-}|g" -e "s|@RANDOM@|$random|g" -e "s|@SANDBOX@|$sandbox|g" -e "s|@OSSLTEST@|$openssl|g" \
-    -e "s|@prefix@|$prefix|g" -e "s|@bindir@|$bindir|g" -e "s|@includedir@|$includedir|g" -e "s|@mandir@|$mandir|g" -e "s|@docdir@|$docdir|g" \
+    -e "s|@prefix@|$prefix|g" -e "s|@bindir@|$bindir|g" -e "s|@includedir@|$includedir|g" -e "s|@mandir@|$mandir|g" -e "s|@docdir@|$docdir|g" -e "s|@sysconfdir@|$sysconfdir|g" \
     "$srcdir/Makefile.in" > Makefile
 echo "wrote Makefile"

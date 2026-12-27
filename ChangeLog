@@ -1,5 +1,13 @@
 2026-12-26  David Walther
 
+	* src/main.c: Unix sockets; connect carries one connection at a time; -u; stop on SIGTERM and SIGINT, cutting the tunnels.
+	* src/pump.c, src/pump.h: cut a connection whose plain side has stopped taking data.
+	* openrc/, Makefile.in (install-openrc), configure (--sysconfdir): an OpenRC service.
+	* tests/test_pump.c, tests/test_tunnel.sh, tests/helper.c: test them.
+	* man/rushlight.1, README.md, NEWS: document them.
+
+2026-12-26  David Walther
+
 	* configure: accept the standard options of an autoconf configure (--build, --host, --libdir,
 	--sysconfdir and the rest), CPPFLAGS and LIBS; use HOST-gcc for a cross build.
 

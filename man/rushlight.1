@@ -3,10 +3,10 @@
 rushlight \- an encrypted TCP tunnel that needs no TLS library
 .SH SYNOPSIS
 .B rushlight serve \-l
-.IR ADDR:PORT " \fB\-t\fR " ADDR:PORT " [\fB\-k\fR " KEYFILE ]
+.IR ADDR:PORT " \fB\-t\fR " ADDR:PORT " [\fB\-k\fR " KEYFILE "] [\fB\-u\fR " USER ]
 .br
 .B rushlight connect \-l
-.IR ADDR:PORT " [\fB\-t\fR " HOST:PORT "] [\fB\-n\fR " NAME "] [\fB\-k\fR " KEYFILE ]
+.IR ADDR:PORT " [\fB\-t\fR " HOST:PORT "] [\fB\-n\fR " NAME "] [\fB\-k\fR " KEYFILE "] [\fB\-u\fR " USER ]
 .br
 .B rushlight new\-key
 .IR NAME " [\fB\-s\fR " HOST:PORT "] [\fB\-k\fR " KEYFILE ]
@@ -31,10 +31,11 @@ and passes their contents on, in the clear, to the service at
 .B connect
 takes plain connections on
 .B \-l
-and carries each to the
+and carries them to the
 .B serve
 at
-.BR \-t .
+.BR \-t ,
+one at a time: a connection made while another is being carried waits until that one has ended.
 Between the two the traffic is encrypted and authenticated (see
 .BR rushlight\-protocol (7)).
 Any TCP protocol passes, whichever end speaks first, and each direction can end on its own.
@@ -64,18 +65,24 @@ remove it with
 .BR "rushlight del\-key" ;
 a program that serves with a built in key has to be built again.
 .PP
-A connection that breaks is reset, not closed, so that a cut off transfer cannot pass for a whole one.  When a key is
+A connection that breaks is reset, not closed, so that a cut off transfer cannot pass for a whole one.  A Unix socket has
+no reset: through one, a cut off transfer looks like an ended one, so use a port where that matters.  Stopping
+.B rushlight
+with SIGTERM or SIGINT cuts its connections.  When a key is
 removed from the server's file, its connections are cut within a few seconds.
 .SH OPTIONS
 .TP
 .BI \-l " ADDR:PORT"
 where to listen.  A port alone means this machine only; \fB*\fR means every available address (IPv4 and IPv6); an IPv6
 address is written in brackets.  Every address returned for the name is bound.
+A value with a / in it is the path of a Unix socket, made with mode 0600.
 .TP
 .BI \-t " HOST:PORT"
 where to connect.
 .B connect
-takes it from that key's server address in the key file when not given.
+takes it from that key's server address in the key file when not given.  For
+.B serve
+it may be the path of a Unix socket.
 .TP
 .BI \-n " NAME"
 the key to use, for
@@ -92,6 +99,10 @@ what clients connect to, written into the copy for that key.
 .BI \-k " KEYFILE"
 the key file, instead of the one under FILES.
 .TP
+.BI \-u " USER"
+run as USER and its group once listening; a Unix socket to listen on is made as that user.  The key file must be
+USER's.  This needs to be started as root.
+.TP
 .BR \-h ", " \-\-help
 as the first argument: help, and exit.
 .TP
@@ -107,7 +118,7 @@ or
 .SH LIMITS
 A process for each connection: 64 at once, 16 that have not yet proven a key, and at most 2 unproven from any one
 address (an IPv6 /64 counts as one).  The handshake must be done in 5 seconds.  A keepalive goes every 15 seconds, and 45 seconds of silence ends a
-connection.
+connection.  A connection is also cut when the plain side has taken no data for ten minutes.
 .SH SECURITY
 On OpenBSD each process gives up, with
 .BR pledge (2),
@@ -116,7 +127,10 @@ what it no longer needs, and a running tunnel sees with
 only the key file and the files of the resolver.
 .PP
 .B rushlight
-needs no privilege: run it as a user of its own, not as root.
+needs no privilege: run it as a user of its own, not as root, or give
+.BR \-u .
+An OpenRC service is installed by
+.BR "make install\-openrc" .
 .PP
 rushlight is lightweight: it is meant for simple jobs that need some security.  What the tunnel carries reaches the service at
 .B \-t

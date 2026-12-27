@@ -47,7 +47,8 @@ rushlight add-key laptop.key && rm laptop.key
 rushlight connect -l 127.0.0.1:8080
 ```
 
-`http://127.0.0.1:8080` is now the old machine's service. `add-key` took the server's address from the key file,
+`http://127.0.0.1:8080` is now the old machine's service. `connect` is one tunnel: it carries one connection at a
+time, and the next one waits. It can listen on a Unix socket only you can open (`-l ~/box.sock`). `add-key` took the server's address from the key file,
 so there is nothing else to type.
 
 ## What you get

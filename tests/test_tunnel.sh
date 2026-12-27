@@ -4,8 +4,8 @@
 top=$(pwd)
 r=$top/rushlight h=$top/helper
 d=$(mktemp -d "${TMPDIR:-/tmp}/rushlight.XXXXXX") || exit 99
-pe= ps= ps2= pc= pc2= pc3= pl= es= ee= ec= h1= h2= h3=
-trap 'kill $pe $ps $ps2 $pc $pc2 $pc3 $pl $es $ee $ec $h1 $h2 $h3 2>/dev/null; rm -rf "$d"' 0
+pe= ps= ps2= pc= pc2= pc3= pl= pu= es= ee= ec= h1= h2= h3=
+trap 'kill $pe $ps $ps2 $pc $pc2 $pc3 $pl $pu $es $ee $ec $h1 $h2 $h3 2>/dev/null; rm -rf "$d"' 0
 base=$((20000 + $$ % 20000))
 pe_port=$base sv_port=$((base + 1)) cl_port=$((base + 2)) cl2_port=$((base + 3))
 sv2_port=$((base + 7)) cl3_port=$((base + 8))
@@ -57,7 +57,7 @@ dd if=/dev/urandom of="$d/big" bs=1024 count=4096 2>/dev/null
 $h send $cl_port < "$d/big" > "$d/out"; ok $? "4 MiB both ways"
 cmp "$d/big" "$d/out"; ok $? "unchanged"
 echo a | $h send $cl_port > "$d/o1" & a=$!; echo b | $h send $cl_port > "$d/o2"; wait $a
-[ "$(cat "$d/o1")$(cat "$d/o2")" = ab ]; ok $? "two at once"
+[ "$(cat "$d/o1")$(cat "$d/o2")" = ab ]; ok $? "a second connection waits its turn and is carried"
 
 echo hello | $h send $cl2_port > "$d/out" 2>/dev/null; [ $? -ne 0 ]; ok $? "a wrong key is cut off"
 [ ! -s "$d/out" ]; ok $? "and gets nothing"
@@ -97,6 +97,29 @@ wait $pl; [ $? -ne 0 ]; ok $? "a removed key loses its open connection"
 pl=
 grep second "$d/live" >/dev/null; [ $? -ne 0 ]; ok $? "and carries no more"
 echo hello | $h send $cl_port > "$d/out" 2>/dev/null; [ $? -ne 0 ]; ok $? "and makes no new one"
+
+# a Unix socket for connect, in front of its own server
+$r connect -l "$d/sock" -n box2 -k "$d/client.keys" 2>"$d/unix.log" & pu=$!
+sleep 1
+ls -l "$d/sock" | grep '^srw-------' >/dev/null; ok $? "the Unix socket is private"
+echo local | $h send "$d/sock" > "$d/out"; ok $? "a connection through a Unix socket"
+[ "$(cat "$d/out")" = local ]; ok $? "and brings the bytes back"
+kill -9 $pu; wait $pu 2>/dev/null
+$r connect -l "$d/sock" -n box2 -k "$d/client.keys" 2>>"$d/unix.log" & pu=$!
+sleep 1
+echo again | $h send "$d/sock" > "$d/out"; ok $? "a socket left by an earlier run is replaced"
+kill $pu; wait $pu 2>/dev/null; pu=
+
+$r serve -l 127.0.0.1:$((base + 9)) -t 127.0.0.1:$pe_port -k "$d/server2.keys" -u no-such-user-here 2>/dev/null; [ $? -ne 0 ]; ok $? "-u refuses a user that is not there"
+
+# stopping a server stops its tunnels, and they do not look like they ended well
+(echo first; sleep 6; echo second) | $h send $cl3_port > "$d/live2" 2>/dev/null & pl=$!
+sleep 2
+kill $ps2; wait $ps2 2>/dev/null; ps2=
+wait $pl; [ $? -ne 0 ]; ok $? "stopping the server cuts its tunnels"
+pl=
+grep second "$d/live2" >/dev/null; [ $? -ne 0 ]; ok $? "and nothing more gets through"
+grep stopped "$d/serve2b.log" >/dev/null; ok $? "and the server says it stopped"
 
 kill $ps; wait $ps 2>/dev/null; ps=
 echo hello | $h send $cl_port > "$d/out" 2>/dev/null; [ $? -ne 0 ]; ok $? "a server that is gone is noticed"

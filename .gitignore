@@ -17,3 +17,4 @@ Makefile
 conftest.*
 crash-*
 !examples/Makefile
+test_pump

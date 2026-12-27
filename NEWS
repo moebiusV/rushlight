@@ -1,4 +1,7 @@
 rushlight 0.3.1 (not yet released)
+  connect carries one connection at a time.  -l (and serve's -t) may be a Unix socket.  -u USER drops privileges, and
+  make install-openrc installs a service.  SIGTERM cuts the tunnels and stops.  A connection whose plain side takes no data for ten
+  minutes is cut.
   configure accepts the standard options that a packager's tools pass, so it builds under abuild and the like.
   The limit of 2 unproven connections now counts an IPv6 /64 as one address.  arc4random is used only on OpenBSD 5.5 and later, since it
   is RC4 on some older systems.  The key file's permissions are checked on the file that is read, not on its name.

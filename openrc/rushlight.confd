@@ -1,0 +1,19 @@
+# Settings of the rushlight service (rushlight(1)).
+
+# serve or connect
+mode="serve"
+
+# -l: ADDR:PORT, or for connect the path of a Unix socket
+listen="*:7000"
+
+# -t: where serve passes connections on to; for connect the server, if the key file does not name it
+target="127.0.0.1:80"
+
+# connect: which key, if the file holds more than one
+#name=""
+
+# The user it runs as.  Create it, and make the key file its own, mode 0600:
+#   adduser -S -D -H rushlight
+#   chown rushlight @sysconfdir@/rushlight/keys
+#user="rushlight"
+#keyfile="@sysconfdir@/rushlight/keys"
