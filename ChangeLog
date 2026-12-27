@@ -6,6 +6,10 @@
 	* Makefile.in, src/random.h: one copy of the ciphers in the library; rush_random_fill is not exported.
 	* src/rushlight.h: extern "C"; rush_equal with RUSH_DECL.  tests/test_cxx.sh: new.
 	* src/main.c, src/keys.c: refuse an empty -k; -u as the same user.
+	* src/main.c, src/link.c: wipe the key and the handshake state when done with them.
+	* src/rushlight.h: volatile in rush_equal and rush_fe_swap.
+	* tests/fuzz_link.c: new; make fuzz runs it.
+	* man/rushlight.h.3, man/rushlight-protocol.7: cautions; what is protected.
 
 2026-12-27  David Walther
 

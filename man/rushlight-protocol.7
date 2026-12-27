@@ -49,10 +49,24 @@ ping (\fBRUSH_REC_PING\fR): sent after 15 seconds with nothing else to send.
 A record that does not open, an unknown type, an end of the connection before record type 1, or 45 seconds of
 silence ends the connection as broken.
 .SH SECURITY
-A recorded session cannot be opened with a key stolen later, because the X25519 secrets are thrown away.  The hello
-shows the key id in the clear, so an observer can tell which key connects.  Use a distinct key for each server or
-service: the handshake binds no server name, so reusing a shared key across services would allow an active attacker to
-redirect a client from one service to another.
+The seed is the only thing that names either end.  Whoever holds it can be the client or the server, so two clients that
+share a key can pose as each other's server.  Give each client its own key, and a key of its own to each server or
+service: the handshake binds no server name, and a shared key would let an active attacker redirect a client from one
+service to another.
+.PP
+A seed must be 32 random bytes, as
+.B "rushlight new\-key"
+makes it; never a passphrase or anything that can be guessed.  One recorded hello lets an attacker try guesses at the
+seed, as fast as they can hash, without speaking to either end.
+.PP
+A recorded session cannot be opened with a key stolen later, because the X25519 secrets are thrown away after the
+handshake.  The seed is also mixed into the session keys, so breaking X25519 alone does not open a recording.  The
+session keys do not change while a connection lasts: whoever reads them out of a running program can open all of that
+connection, from its start.
+.PP
+The hello shows the key id in the clear, so an observer can tell which connections use one key.  Records are not padded:
+their lengths and times can be seen.
+.PP
 Version 3 does not talk to version 2.
 .SH "SEE ALSO"
 .BR rushlight (1),

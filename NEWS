@@ -16,6 +16,8 @@ rushlight 0.4.0 (2026-12-26)
   where it failed before.  configure takes AR and RANLIB, and in a cross build finds those of the host.
   In the OpenRC settings the key's name is keyname (name is OpenRC's own), errors go to the system log, user="" leaves -u out,
   and listen may be empty for connect.
+  The key and the handshake state are wiped sooner.  rush_equal and the X25519 swap are kept from being optimised into
+  branches.  make fuzz also fuzzes the tunnel object.  The manual says more about what is and is not protected.
 
 rushlight 0.3.0 (2026-12-26)
   Not compatible with 0.2.0: upgrade both ends together.  The protocol is version 2, and a key file with a server line is refused: move

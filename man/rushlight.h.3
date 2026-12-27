@@ -74,6 +74,24 @@ use one.
 The server must treat the client as unproven until the client's first record (a
 .BR RUSH_REC_PING )
 has opened.
+.SH CAUTIONS
+To carry whole tunnels, use
+.BR rushlight\-link.h (3):
+it takes the random bytes itself, and does not relay for a client that has not proven itself.  With this header those
+duties are the caller's.
+.PP
+A
+.B RushSession
+or
+.B RushDir
+holds a key and the number of the next record.  Never seal with two copies of one, and do not let both processes of a
+.BR fork (2)
+use a session: two records sealed under one key and number give away what they hold and allow records to be forged.
+.PP
+The 32
+.I random
+bytes must be new in every call.  Repeated, they repeat the X25519 secret: a client sends the same hello again, and
+where the other end repeats too, the session keys and record numbers repeat, with the same result as above.
 .SH "RETURN VALUE"
 .BR rush_client_finish :
 0 ready, \-1 not the server that holds the seed (with
