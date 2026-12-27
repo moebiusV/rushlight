@@ -92,6 +92,8 @@ check: rushlight $(TESTPROGS)
 fuzz:
 	clang -g -O1 -fsanitize=fuzzer,address,undefined -D_DEFAULT_SOURCE -Isrc -o fuzz_rushlight tests/fuzz_rushlight.c src/keys_conf.c
 	./fuzz_rushlight -max_total_time=$(FUZZTIME) -close_fd_mask=2 -max_len=4096
+	clang -g -O1 -fsanitize=fuzzer,address,undefined -D_DEFAULT_SOURCE -Isrc -o fuzz_link tests/fuzz_link.c
+	./fuzz_link -max_total_time=$(FUZZTIME) -close_fd_mask=2 -max_len=4096
 
 install: all
 	mkdir -p $(DESTDIR)$(libdir)/pkgconfig
@@ -138,7 +140,7 @@ uninstall:
 	-rmdir $(DESTDIR)$(docdir)/examples $(DESTDIR)$(docdir)
 
 clean:
-	rm -f rushlight librushlight.a librushlight.so.1 test_vectors test_link test_ossl helper fuzz_rushlight test_client test_server *.o
+	rm -f rushlight librushlight.a librushlight.so.1 test_vectors test_link test_ossl helper fuzz_rushlight fuzz_link test_client test_server *.o
 	rm -f examples/client examples/server examples/key.h.tmp
 	rm -rf embed_test.d
 

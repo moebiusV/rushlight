@@ -11,6 +11,7 @@ examples/server
 examples/key.h
 tmp/
 fuzz_rushlight
+fuzz_link
 Makefile
 *.tar.gz
 *.tmp
