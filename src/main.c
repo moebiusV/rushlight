@@ -321,6 +321,8 @@ static int drop_to(const char *user)
     uid_t uid;
     if (!pw) { say("-u %s: no such user", user); return -1; }
     gid = pw->pw_gid; uid = pw->pw_uid;
+    /* already that user: there is nothing to give up, and setgroups would be refused */
+    if (uid != 0 && getuid() == uid && geteuid() == uid && getgid() == gid && getegid() == gid) return 0;
     if (setgroups(1, &gid) != 0 || setgid(gid) != 0 || setuid(uid) != 0) { say("-u %s: %s", user, strerror(errno)); return -1; }
     return 0;
 }

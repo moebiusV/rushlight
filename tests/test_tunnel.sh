@@ -134,6 +134,13 @@ kill $pu; wait $pu 2>/dev/null; pu=
 
 $r serve -l 127.0.0.1:$((base + 9)) -t 127.0.0.1:$pe_port -k "$d/server2.keys" -u no-such-user-here 2>/dev/null; [ $? -ne 0 ]; ok $? "-u refuses a user that is not there"
 
+if [ "$(id -u)" -ne 0 ]; then
+    $r serve -l 127.0.0.1:$((base + 11)) -t 127.0.0.1:$pe_port -k "$d/server2.keys" -u "$(id -un)" 2>"$d/self.log" & pu=$!
+    sleep 1
+    grep 'serving on' "$d/self.log" >/dev/null; ok $? "-u with the user it already is"
+    kill $pu 2>/dev/null; wait $pu 2>/dev/null; pu=
+fi
+
 # stopping a server stops its tunnels, and they do not look like they ended well
 (echo first; sleep 6; echo second) | $h send $cl3_port > "$d/live2" 2>/dev/null & pl=$!
 sleep 2
