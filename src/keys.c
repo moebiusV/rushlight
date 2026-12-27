@@ -310,7 +310,7 @@ int keys_new(const char *path, const char *name, const char *server)
     setvbuf(stdout, NULL, _IONBF, 0);
     memset(&k, 0, sizeof k);
     snprintf(k.name, sizeof k.name, "%s", name);
-    if (random_fill(k.id, sizeof k.id) != 0 || random_fill(k.secret, sizeof k.secret) != 0) {
+    if (rush_random_fill(k.id, sizeof k.id) != 0 || rush_random_fill(k.secret, sizeof k.secret) != 0) {
         fputs("rushlight: no random bytes\n", stderr);
         return -1;
     }

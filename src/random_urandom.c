@@ -3,7 +3,7 @@
 #include <unistd.h>
 #include "random.h"
 
-int random_fill(void *p, size_t n)
+int rush_random_fill(void *p, size_t n)
 {
     unsigned char *b = p;
     int fd = open("/dev/urandom", O_RDONLY);

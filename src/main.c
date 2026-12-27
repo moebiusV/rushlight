@@ -26,14 +26,14 @@
 #include <sys/wait.h>
 #include <netinet/in.h>
 #include "keys.h"
-#include "pump.h"
 #include "random.h"
 #include "rushlight.h"
+#include "rushlight-link.h"
 #include "sandbox.h"
 #include "version.h"
 
 enum { MAX_CONN = 64, MAX_UNPROVEN = 16, MAX_UNPROVEN_PER_IP = 2, MAX_WAITING = 64, SEEN = 1024, HANDSHAKE_MS = 5000, MAX_LISTEN = 8 };
-enum { STALL_MS = 600000 };                             /* ten minutes without the plain side taking a byte */
+enum { STALL_MS = 600000, CHECK_MS = 5000 };            /* stall: the plain side takes no byte; check: is the key still there? */
 
 /* a TCP address, or a Unix socket: then port is empty and host is its path */
 struct addr { char host[256]; char port[16]; };
@@ -64,6 +64,19 @@ static void on_signal(int sig)
         (void)r;
     }
     errno = saved;
+}
+
+static long long now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static void nonblock(int fd)
+{
+    int f = fcntl(fd, F_GETFL, 0);
+    if (f >= 0) fcntl(fd, F_SETFL, f | O_NONBLOCK);
 }
 
 static void say(const char *fmt, ...)
@@ -138,7 +151,7 @@ static int listen_unix(const struct addr *a)
     rc = bind(fd, (struct sockaddr *)&u, sizeof u);
     err = errno;
     umask(old);
-    if (rc == 0 && listen(fd, 16) == 0) { pump_nonblock(fd); return fd; }
+    if (rc == 0 && listen(fd, 16) == 0) { nonblock(fd); return fd; }
     say("cannot listen on %s: %s", a->host, strerror(rc ? err : errno));
     close(fd);
     return -1;
@@ -162,7 +175,7 @@ static int listen_on(const struct addr *a, int *fds, int cap)
             close(fd);
             continue;
         }
-        pump_nonblock(fd);                             /* a client that gives up between poll and accept must not stop the loop */
+        nonblock(fd);                             /* a client that gives up between poll and accept must not stop the loop */
         fds[n++] = fd;
     }
     freeaddrinfo(res);
@@ -173,7 +186,7 @@ static int listen_on(const struct addr *a, int *fds, int cap)
 static int dial(const struct addr *a)
 {
     struct addrinfo *res, *p;
-    long long deadline = pump_now_ms() + HANDSHAKE_MS;
+    long long deadline = now_ms() + HANDSHAKE_MS;
     int fd = -1;
     if (!a->port[0]) {
         struct sockaddr_un u;
@@ -183,7 +196,7 @@ static int dial(const struct addr *a)
     }
     res = lookup(a, 0);
     for (p = res; p && fd < 0; p = p->ai_next) {
-        long long left = deadline - pump_now_ms();
+        long long left = deadline - now_ms();
         int f, err = 0;
         socklen_t len = sizeof err;
         struct pollfd w;
@@ -205,12 +218,11 @@ static int dial(const struct addr *a)
     return fd;
 }
 
-/* A connection that is cut off must not look like one that ended.  This is set before the first byte is carried and cleared after a proper
- * end, so that a process that is stopped or killed resets too.  A Unix socket has no reset. */
-static void reset_on_close(int fd, int on)
+/* a connection that is cut off must not look like one that ended: rush_link clears this when both directions have ended */
+static void reset_on_close(int fd)
 {
     struct linger l;
-    l.l_onoff = on; l.l_linger = 0;
+    l.l_onoff = 1; l.l_linger = 0;
     setsockopt(fd, SOL_SOCKET, SO_LINGER, &l, sizeof l);
 }
 
@@ -313,79 +325,92 @@ static int drop_to(const char *user)
     return 0;
 }
 
+/* carry a link to its end.  allowed(arg) is asked every few seconds: 0 ends it.  0 if both directions ended well. */
+static int carry(rush_link *l, int (*allowed)(void *), void *arg, const char **why)
+{
+    long long checked = now_ms();
+    for (;;) {
+        struct pollfd p[2];
+        int fd[2], events[2], i, rc, ms = rush_link_wait(l, fd, events);
+        for (i = 0; i < 2; i++) {
+            p[i].fd = fd[i];
+            p[i].events = (short)((events[i] & RUSH_LINK_IN ? POLLIN : 0) | (events[i] & RUSH_LINK_OUT ? POLLOUT : 0));
+            p[i].revents = 0;
+        }
+        if (poll(p, 2, ms) < 0 && errno != EINTR) { *why = "poll failed"; return -1; }
+        if (allowed && now_ms() - checked >= CHECK_MS) {
+            if (!allowed(arg)) { *why = "its key is gone"; return -1; }
+            checked = now_ms();
+        }
+        rc = rush_link_step(l);
+        if (rc == RUSH_LINK_DONE) return 0;
+        if (rc == RUSH_LINK_FAILED) { *why = rush_link_error(l); return -1; }
+    }
+}
+
+static int watched_key(void *arg, const uint8_t *id, uint8_t *secret)
+{
+    const struct watch *w = arg;
+    if (memcmp(id, w->key.id, RUSH_ID) != 0) return -1;
+    memcpy(secret, w->key.secret, 32);
+    return 0;
+}
+
 /* serve: one connection whose hello has been checked; proven_fd is closed once the client has shown that the hello was not a repeat */
 static void serve_one(const struct conf *c, int wire, int proven_fd, const unsigned char *hello, const struct keys_conf_key *key,
                       long long deadline)
 {
-    unsigned char reply[RUSH_REPLY], eph[32], first[RUSH_LEN + 1 + RUSH_TAG];
     struct watch w;
-    RushSession s;
-    int rc, plain;
+    rush_link *l = NULL;
+    const char *why = "";
+    long long left = deadline - now_ms();
+    int plain = -1;
 
     if (confine(dialing(c)) != 0) return;
     memset(&w, 0, sizeof w);
-    memset(&s, 0, sizeof s);
     w.keyfile = c->keyfile;
     w.key = *key;
     w.ok = 1;
     w.read_at = time(NULL);
     if (stat(c->keyfile, &w.st) != 0) memset(&w.st, 0, sizeof w.st);
-    if (random_fill(eph, 32) != 0) goto done;
-    rc = rush_server(hello, w.key.secret, eph, reply, &s);
-    rush_wipe(eph, sizeof eph);
-    if (rc != 0 || pump_write_by(wire, reply, sizeof reply, deadline) != 0) goto done;
-    if (pump_read_by(wire, first, sizeof first, deadline) != 0 || rush_record_len(first) != 1 || rush_open(&s.recv, first, 1) != 0 ||
-        first[RUSH_LEN] != RUSH_REC_PING) {
-        say("refused a connection: %s did not finish the handshake", w.key.name);
+    if (!(l = rush_link_server(wire, hello, watched_key, &w))) goto done;
+    rush_link_timeouts(l, left > 0 ? (int)left : 0, STALL_MS);
+    if (rush_link_run(l) != RUSH_LINK_PROVEN) {
+        say("refused a connection: %s: %s", w.key.name, rush_link_error(l));
         goto done;
     }
     close(proven_fd);
     say("%s connected", w.key.name);
     if ((plain = dial(&c->target)) < 0) { say("cannot reach %s:%s", c->target.host, c->target.port); goto done; }
-    reset_on_close(plain, 1);
-    if (confine("stdio rpath inet") != 0) { close(plain); goto done; }   /* inet: for SO_LINGER */
-    if (pump(plain, wire, &s, STALL_MS, still_allowed, &w) == 0) reset_on_close(plain, 0);
-    else say("%s: the connection was cut off", w.key.name);
-    close(plain);
+    rush_link_plain(l, plain);
+    if (confine("stdio rpath inet") != 0) goto done;   /* inet: for SO_LINGER */
+    if (carry(l, still_allowed, &w, &why) != 0) say("%s: the connection was cut off: %s", w.key.name, why);
 done:
-    rush_wipe(eph, sizeof eph);
-    rush_wipe(&w, sizeof w); rush_session_wipe(&s);
+    rush_link_free(l);
+    if (plain >= 0) close(plain);
+    rush_wipe(&w, sizeof w);
 }
 
 /* connect: one plain connection from this side, carried to the server */
 static void connect_one(const struct conf *c, int plain)
 {
-    unsigned char hello[RUSH_HELLO], reply[RUSH_REPLY], eph[32], first[RUSH_LEN + 1 + RUSH_TAG];
-    long long deadline;
     struct keys_conf_key k;
-    RushClient cl;
-    RushSession s;
-    int wire = -1, ok = 0;
+    rush_link *l = NULL;
+    const char *why = "";
+    int wire = -1;
 
     memset(&k, 0, sizeof k);
-    memset(&cl, 0, sizeof cl);
-    memset(&s, 0, sizeof s);
-    reset_on_close(plain, 1);
-    if (confine(dialing(c)) != 0) goto done;
+    reset_on_close(plain);                             /* until it has ended well, it is cut off */
+    if (confine(dialing(c)) != 0) return;
     if (find_key(c->keyfile, NULL, c->name, &k) != 0) { say("no key: %s", c->keyfile); goto done; }
     if ((wire = dial(&c->target)) < 0) { say("cannot reach %s:%s", c->target.host, c->target.port); goto done; }
     if (confine("stdio inet") != 0) goto done;
-    pump_nonblock(wire);
-    if (random_fill(eph, sizeof eph) != 0) { say("no random bytes"); goto done; }
-    deadline = pump_now_ms() + HANDSHAKE_MS;
-    rush_client_hello(&cl, k.id, k.secret, eph, hello);
-    rush_wipe(eph, sizeof eph);
-    if (pump_write_by(wire, hello, sizeof hello, deadline) != 0 || pump_read_by(wire, reply, sizeof reply, deadline) != 0) { say("no answer from the server"); goto done; }
-    if (rush_client_finish(&cl, reply, &s) != 0) { say("the server does not accept the key \"%s\"", k.name); goto done; }
-    first[RUSH_LEN] = RUSH_REC_PING;
-    if (rush_seal(&s.send, first, 1) != 0 || pump_write_by(wire, first, sizeof first, deadline) != 0) { say("no answer from the server"); goto done; }
-    ok = pump(plain, wire, &s, STALL_MS, NULL, NULL) == 0;
-    if (!ok) say("the connection was cut off (a key that the server has removed, or the network)");
+    if (!(l = rush_link_client(wire, plain, k.id, k.secret))) { say("no random bytes, or no memory"); goto done; }
+    if (carry(l, NULL, NULL, &why) != 0) say("the connection with key \"%s\" failed: %s", k.name, why);
 done:
-    if (ok) reset_on_close(plain, 0);
+    rush_link_free(l);
     if (wire >= 0) close(wire);
-    rush_wipe(eph, sizeof eph);
-    rush_wipe(&k, sizeof k); rush_session_wipe(&s); rush_wipe(&cl, sizeof cl);
+    rush_wipe(&k, sizeof k);
 }
 
 static void reap_children(pid_t *pids, int *pipes, struct peer_ip *peers, int *n)
@@ -469,8 +494,8 @@ static int run(const struct conf *c)
     int local = !c->listen.port[0];
 
     if (pipe(chld_pipe) != 0) { say("pipe: %s", strerror(errno)); return 1; }
-    pump_nonblock(chld_pipe[0]);
-    pump_nonblock(chld_pipe[1]);
+    nonblock(chld_pipe[0]);
+    nonblock(chld_pipe[1]);
     fcntl(chld_pipe[0], F_SETFD, FD_CLOEXEC);
     fcntl(chld_pipe[1], F_SETFD, FD_CLOEXEC);
     memset(&sa, 0, sizeof sa);
@@ -521,7 +546,7 @@ static int run(const struct conf *c)
             struct keys_conf_key key;
             int got = p[base + q].revents ? hear(w) : 0, unproven = 0, pfd[2];
             pid_t pid;
-            if (got == 0 && pump_now_ms() < w->deadline) { queue[kept++] = *w; continue; }
+            if (got == 0 && now_ms() < w->deadline) { queue[kept++] = *w; continue; }
             if (got != 1) { close(w->fd); continue; }
             for (i = 0; i < n; i++) if (pipes[i] >= 0) unproven++;
             memset(&key, 0, sizeof key);
@@ -571,8 +596,8 @@ static int run(const struct conf *c)
                     close(queue[0].fd);
                     memmove(queue, queue + 1, (size_t)--nq * sizeof *queue);
                 }
-                pump_nonblock(fd);
-                queue[nq].fd = fd; queue[nq].got = 0; queue[nq].peer = peer; queue[nq].deadline = pump_now_ms() + HANDSHAKE_MS;
+                nonblock(fd);
+                queue[nq].fd = fd; queue[nq].got = 0; queue[nq].peer = peer; queue[nq].deadline = now_ms() + HANDSHAKE_MS;
                 nq++;
                 continue;
             }

@@ -12,7 +12,7 @@ static void check(int ok, const char *what) { checks++; if (!ok) { fails++; prin
 static void unhex(const char *h, uint8_t *out, size_t n) { size_t i; for (i = 0; i < n; i++) { unsigned v = 0; sscanf(h + 2 * i, "%2x", &v); out[i] = (uint8_t)v; } }
 static int is_hex(const uint8_t *p, const char *h, size_t n) { uint8_t w[128]; unhex(h, w, n); return memcmp(p, w, n) == 0; }
 static int is_zero(const void *p, size_t n) { const uint8_t *b = (const uint8_t *)p; size_t i; for (i = 0; i < n; i++) if (b[i]) return 0; return 1; }
-static void rnd(void *p, size_t n) { if (random_fill(p, n) != 0) exit(99); }
+static void rnd(void *p, size_t n) { if (rush_random_fill(p, n) != 0) exit(99); }
 
 static void primitives(void)
 {

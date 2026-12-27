@@ -9,25 +9,46 @@ bindir = @bindir@
 includedir = @includedir@
 mandir = @mandir@
 docdir = @docdir@
+libdir = @libdir@
+AR = ar
+SHLIB = @SHLIB@
 DESTDIR =
 FUZZTIME = 60
 
-OBJS = main.o keys.o pump.o keys_conf.o random_@RANDOM@.o sandbox_@SANDBOX@.o
-HDRS = src/rushlight.h src/keys.h src/keys_conf.h src/pump.h src/random.h src/sandbox.h src/version.h
-TESTPROGS = test_vectors test_pump helper test_client @OSSLTEST@
+LIBOBJS = link.o librushlight.o random_@RANDOM@.o
+PICOBJS = link.pic.o librushlight.pic.o random.pic.o
+OBJS = main.o keys.o keys_conf.o sandbox_@SANDBOX@.o
+HDRS = src/rushlight.h src/keys.h src/keys_conf.h src/rushlight-link.h src/random.h src/sandbox.h src/version.h
+TESTPROGS = test_vectors test_link helper test_client @OSSLTEST@
 EXAMPLES = README client.c server.c record.h
 
-all: rushlight
+all: rushlight librushlight.a $(SHLIB)
 
-rushlight: $(OBJS)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o rushlight $(OBJS) $(LIBS)
+# the program takes its objects from the static library, so that it runs without the shared one
+rushlight: $(OBJS) librushlight.a
+	$(CC) $(CFLAGS) $(LDFLAGS) -o rushlight $(OBJS) librushlight.a $(LIBS)
+
+librushlight.a: $(LIBOBJS)
+	rm -f librushlight.a
+	$(AR) rc librushlight.a $(LIBOBJS)
+	-ranlib librushlight.a
+librushlight.so.1: $(PICOBJS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -shared -Wl,-soname,librushlight.so.1 -o librushlight.so.1 $(PICOBJS) $(LIBS)
+link.o: src/link.c $(HDRS)
+	$(CC) $(CFLAGS) -c -o link.o src/link.c
+link.pic.o: src/link.c $(HDRS)
+	$(CC) $(CFLAGS) -fPIC -c -o link.pic.o src/link.c
+librushlight.o: src/librushlight.c src/rushlight.h
+	$(CC) $(CFLAGS) -DRUSH_IMPL -c -o librushlight.o src/librushlight.c
+librushlight.pic.o: src/librushlight.c src/rushlight.h
+	$(CC) $(CFLAGS) -fPIC -DRUSH_IMPL -c -o librushlight.pic.o src/librushlight.c
+random.pic.o: src/random_@RANDOM@.c src/random.h
+	$(CC) $(CFLAGS) -fPIC -c -o random.pic.o src/random_@RANDOM@.c
 
 main.o: src/main.c $(HDRS)
 	$(CC) $(CFLAGS) -c -o main.o src/main.c
 keys.o: src/keys.c $(HDRS)
 	$(CC) $(CFLAGS) -c -o keys.o src/keys.c
-pump.o: src/pump.c $(HDRS)
-	$(CC) $(CFLAGS) -c -o pump.o src/pump.c
 keys_conf.o: src/keys_conf.c $(HDRS)
 	$(CC) $(CFLAGS) -c -o keys_conf.o src/keys_conf.c
 random_arc4.o: src/random_arc4.c src/random.h
@@ -45,8 +66,8 @@ test_vectors: tests/test_vectors.c src/rushlight.h random_@RANDOM@.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -Isrc -o test_vectors tests/test_vectors.c random_@RANDOM@.o $(LIBS)
 test_ossl: tests/test_ossl.c src/rushlight.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -Isrc -o test_ossl tests/test_ossl.c -lcrypto $(LIBS)
-test_pump: tests/test_pump.c src/rushlight.h src/pump.h pump.o
-	$(CC) $(CFLAGS) $(LDFLAGS) -Isrc -o test_pump tests/test_pump.c pump.o $(LIBS)
+test_link: tests/test_link.c src/rushlight-link.h librushlight.a
+	$(CC) $(CFLAGS) $(LDFLAGS) -Isrc -o test_link tests/test_link.c librushlight.a $(LIBS)
 helper: tests/helper.c
 	$(CC) $(CFLAGS) $(LDFLAGS) -o helper tests/helper.c $(LIBS)
 
@@ -61,7 +82,7 @@ test_client: examples/client.c examples/server.c examples/record.h src/rushlight
 
 check: rushlight $(TESTPROGS)
 	./test_vectors
-	./test_pump
+	./test_link
 	@if [ -n "@OSSLTEST@" ]; then ./test_ossl; fi
 	sh tests/test_tunnel.sh
 
@@ -70,13 +91,19 @@ fuzz:
 	clang -g -O1 -fsanitize=fuzzer,address,undefined -D_DEFAULT_SOURCE -Isrc -o fuzz_rushlight tests/fuzz_rushlight.c src/keys_conf.c
 	./fuzz_rushlight -max_total_time=$(FUZZTIME) -close_fd_mask=2 -max_len=4096
 
-install: rushlight
+install: all
+	mkdir -p $(DESTDIR)$(libdir)/pkgconfig
+	cp librushlight.a $(DESTDIR)$(libdir)/librushlight.a
+	cp rushlight.pc $(DESTDIR)$(libdir)/pkgconfig/rushlight.pc
+	if [ -n "$(SHLIB)" ]; then cp $(SHLIB) $(DESTDIR)$(libdir)/$(SHLIB) && chmod 755 $(DESTDIR)$(libdir)/$(SHLIB) && ln -sf $(SHLIB) $(DESTDIR)$(libdir)/librushlight.so; fi
 	mkdir -p $(DESTDIR)$(bindir) $(DESTDIR)$(includedir) $(DESTDIR)$(mandir)/man1 $(DESTDIR)$(mandir)/man3 $(DESTDIR)$(mandir)/man5 $(DESTDIR)$(mandir)/man7 $(DESTDIR)$(docdir)/examples
 	cp rushlight $(DESTDIR)$(bindir)/rushlight
 	chmod 755 $(DESTDIR)$(bindir)/rushlight
 	cp src/rushlight.h $(DESTDIR)$(includedir)/rushlight.h
+	cp src/rushlight-link.h $(DESTDIR)$(includedir)/rushlight-link.h
 	cp man/rushlight.1 $(DESTDIR)$(mandir)/man1/rushlight.1
 	cp man/rushlight.h.3 $(DESTDIR)$(mandir)/man3/rushlight.h.3
+	cp man/rushlight-link.h.3 $(DESTDIR)$(mandir)/man3/rushlight-link.h.3
 	cp man/rushlight-keys.5 $(DESTDIR)$(mandir)/man5/rushlight-keys.5
 	cp man/rushlight-protocol.7 $(DESTDIR)$(mandir)/man7/rushlight-protocol.7
 	cp man/rushlight-examples.7 $(DESTDIR)$(mandir)/man7/rushlight-examples.7
@@ -93,6 +120,8 @@ install-openrc:
 	sed -e 's|@sysconfdir@|$(SYSCONFDIR)|g' openrc/rushlight.confd > $(DESTDIR)$(SYSCONFDIR)/conf.d/rushlight
 
 uninstall:
+	rm -f $(DESTDIR)$(libdir)/librushlight.a $(DESTDIR)$(libdir)/librushlight.so $(DESTDIR)$(libdir)/librushlight.so.1
+	rm -f $(DESTDIR)$(libdir)/pkgconfig/rushlight.pc $(DESTDIR)$(includedir)/rushlight-link.h $(DESTDIR)$(mandir)/man3/rushlight-link.h.3
 	rm -f $(DESTDIR)$(bindir)/rushlight $(DESTDIR)$(includedir)/rushlight.h $(DESTDIR)$(mandir)/man1/rushlight.1
 	rm -f $(DESTDIR)$(mandir)/man3/rushlight.h.3 $(DESTDIR)$(mandir)/man5/rushlight-keys.5 $(DESTDIR)$(mandir)/man7/rushlight-protocol.7
 	rm -f $(DESTDIR)$(mandir)/man7/rushlight-examples.7
@@ -100,15 +129,15 @@ uninstall:
 	-rmdir $(DESTDIR)$(docdir)/examples $(DESTDIR)$(docdir)
 
 clean:
-	rm -f rushlight test_vectors test_pump test_ossl helper fuzz_rushlight test_client test_server *.o
+	rm -f rushlight librushlight.a librushlight.so.1 test_vectors test_link test_ossl helper fuzz_rushlight test_client test_server *.o
 	rm -f examples/client examples/server examples/key.h.tmp
 	rm -rf embed_test.d
 
 distclean: clean
 	rm -f examples/key.h
-	rm -f Makefile rushlight-$(VERSION).tar.gz
+	rm -f Makefile rushlight.pc rushlight-$(VERSION).tar.gz
 
-DISTFILES = AUTHORS COPYING ChangeLog HACKING INSTALL Makefile.in NEWS README.md configure docs examples man openrc src tests tools
+DISTFILES = AUTHORS COPYING ChangeLog HACKING INSTALL Makefile.in rushlight.pc.in NEWS README.md configure docs examples man openrc src tests tools
 
 dist:
 	grep '"$(VERSION)"' src/version.h >/dev/null

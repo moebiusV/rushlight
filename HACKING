@@ -2,8 +2,8 @@ Changing rushlight
 ==================
 
 src/rushlight.h     the cryptography and the protocol; no input or output
-src/main.c          the commands, listening, the handshake of both ends
-src/pump.c          the two directions of a connection
+src/main.c          the commands, listening, a process for each connection
+src/link.c          a tunnel as an object: handshake and both directions; librushlight, with rushlight-link.h
 src/sandbox_*.c     pledge and unveil on OpenBSD, nothing elsewhere; a new system call may need a new promise
 src/keys.c          the key file management (new-key, add-key, del-key, embed)
 src/keys_conf.c     the key file parser (hand-written C99, wipes secrets)

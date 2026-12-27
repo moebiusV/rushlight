@@ -1,5 +1,11 @@
 2026-12-26  David Walther
 
+	* src/link.c, src/rushlight-link.h, src/librushlight.c: a tunnel as a non-blocking object.
+	* src/main.c: use it.  src/pump.c, src/pump.h, tests/test_pump.c: removed, replaced by link.c and tests/test_link.c.
+	* Makefile.in, configure, rushlight.pc.in, man/rushlight-link.h.3: build, install and document librushlight.
+
+2026-12-26  David Walther
+
 	* src/main.c: the local side defaults to a Unix socket; an address without a port is a path.
 
 2026-12-26  David Walther

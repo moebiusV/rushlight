@@ -113,12 +113,19 @@ printf 'checking for pledge and unveil... '
 if try "$std $features -Werror" '#include <unistd.h>
 int main(void) { return pledge("stdio", NULL) + unveil(NULL, NULL); }'; then sandbox=openbsd; echo yes; else sandbox=none; echo no; fi
 
+printf 'checking for shared libraries... '
+shlib=
+if try "$std $features -fPIC -shared -Wl,-soname,librushlight.so.1" 'int rush_probe(void) { return 0; }'; then shlib=librushlight.so.1; echo yes
+else echo "no (only librushlight.a)"; fi
+
 printf 'checking for an OpenSSL to test the ciphers against... '
 if try "$std $features" '#include <openssl/evp.h>
 int main(void) { return !EVP_chacha20_poly1305(); }' -lcrypto; then openssl=test_ossl; echo yes; else openssl=; echo "no (make check leaves that test out)"; fi
 
 sed -e "s|@VERSION@|$VERSION|g" -e "s|@CC@|$CC|g" -e "s|@CFLAGS@|$std $features $CFLAGS -Wall|g" -e "s|@LDFLAGS@|$LDFLAGS|g" \
     -e "s|@LIBS@|${LIBS:-}|g" -e "s|@RANDOM@|$random|g" -e "s|@SANDBOX@|$sandbox|g" -e "s|@OSSLTEST@|$openssl|g" \
-    -e "s|@prefix@|$prefix|g" -e "s|@bindir@|$bindir|g" -e "s|@includedir@|$includedir|g" -e "s|@mandir@|$mandir|g" -e "s|@docdir@|$docdir|g" -e "s|@sysconfdir@|$sysconfdir|g" \
+    -e "s|@prefix@|$prefix|g" -e "s|@bindir@|$bindir|g" -e "s|@includedir@|$includedir|g" -e "s|@mandir@|$mandir|g" -e "s|@docdir@|$docdir|g" -e "s|@sysconfdir@|$sysconfdir|g" -e "s|@libdir@|$libdir|g" -e "s|@SHLIB@|$shlib|g" \
     "$srcdir/Makefile.in" > Makefile
-echo "wrote Makefile"
+sed -e "s|@VERSION@|$VERSION|g" -e "s|@prefix@|$prefix|g" -e "s|@libdir@|$libdir|g" -e "s|@includedir@|$includedir|g" \
+    "$srcdir/rushlight.pc.in" > rushlight.pc
+echo "wrote Makefile and rushlight.pc"

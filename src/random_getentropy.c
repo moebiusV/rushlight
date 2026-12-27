@@ -3,4 +3,4 @@
 #include <sys/random.h>
 #include "random.h"
 
-int random_fill(void *p, size_t n) { return getentropy(p, n) == 0 ? 0 : -1; }
+int rush_random_fill(void *p, size_t n) { return getentropy(p, n) == 0 ? 0 : -1; }

@@ -91,6 +91,9 @@ The whole protocol is written down in [rushlight-protocol(7)](man/rushlight-prot
 
 ## The header
 
+For whole tunnels there is also a library, `librushlight`: each tunnel is an object with a non-blocking step, so one
+program can run as many as it likes (`pkg-config --cflags --libs rushlight`, [rushlight-link.h(3)](man/rushlight-link.h.3)).
+
 [`src/rushlight.h`](src/rushlight.h) is all of the cryptography and the protocol in one file, for a program that
 wants to build it in. It does no input or output and reads no clock and no random source: you give it the random bytes.
 Both ends of a handshake and one record, in memory:

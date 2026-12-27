@@ -7,6 +7,6 @@
 #include <stddef.h>
 
 /* fill p with n (at most 256) random bytes; 0, or -1 when the system gives none */
-int random_fill(void *p, size_t n);
+int rush_random_fill(void *p, size_t n);
 
 #endif

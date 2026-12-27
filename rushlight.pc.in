@@ -1,0 +1,9 @@
+prefix=@prefix@
+libdir=@libdir@
+includedir=@includedir@
+
+Name: rushlight
+Description: a lightweight encrypted, authenticated tunnel
+Version: @VERSION@
+Libs: -L${libdir} -lrushlight
+Cflags: -I${includedir}

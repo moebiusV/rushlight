@@ -17,4 +17,7 @@ Makefile
 conftest.*
 crash-*
 !examples/Makefile
-test_pump
+test_link
+librushlight.a
+librushlight.so.1
+rushlight.pc

@@ -1,4 +1,6 @@
 rushlight 0.3.1 (not yet released)
+  A library, librushlight (static and shared, with a pkg-config file): a tunnel is an object, and a program may have many
+  (rushlight-link.h(3)).
   Protocol 3: the handshake is Noise_NNpsk0.  The client's hello proves that it holds the key, and serve gives a connection no
   process until it has.  IT DOES NOT TALK TO 0.3.0 OR EARLIER: upgrade both ends, and rebuild programs that include rushlight.h.
   connect carries one connection at a time.  The local side (-l of connect, -t of serve) is a Unix socket unless a port is given.  -u USER drops privileges, and

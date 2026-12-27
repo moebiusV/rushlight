@@ -1,0 +1,80 @@
+.TH RUSHLIGHT\-LINK.H 3 "December 2026" "rushlight 0.3.0" "Library Functions"
+.SH NAME
+rushlight\-link.h \- rushlight tunnels in your own program
+.SH SYNOPSIS
+.nf
+#include <rushlight\-link.h>
+
+rush_link *rush_link_client(int wire, int plain, const uint8_t *id, const uint8_t *secret);
+rush_link *rush_link_server(int wire, const uint8_t *hello, rush_find_key find, void *arg);
+void rush_link_plain(rush_link *l, int plain);
+void rush_link_timeouts(rush_link *l, int handshake_ms, int stall_ms);
+int  rush_link_wait(const rush_link *l, int fd[2], int events[2]);
+int  rush_link_step(rush_link *l);
+int  rush_link_run(rush_link *l);
+const char *rush_link_error(const rush_link *l);
+void rush_link_free(rush_link *l);
+
+typedef int (*rush_find_key)(void *arg, const uint8_t *id, uint8_t *secret);
+.fi
+.PP
+Link with
+.BR \-lrushlight ,
+or ask
+.BR "pkg\-config \-\-cflags \-\-libs rushlight" .
+.SH DESCRIPTION
+A link is one tunnel, and holds all of its own state (about 33 kilobytes): a program may have any number, as client,
+server or both.  The library makes no connections and closes no descriptors.  It sets those it is given to
+non\-blocking.  The program must ignore SIGPIPE.
+.PP
+A client connects
+.I wire
+to the server and hands it over with the socket to carry,
+.IR plain ,
+the 8 byte key id and the 32 byte secret.  A server hands over an accepted connection and a function that gives the
+secret for a key id.  If it has read the hello
+.RB ( RUSH_HELLO
+bytes, see
+.BR rushlight.h (3))
+from the connection already, it passes it too, else NULL.
+.PP
+.B rush_link_step
+does what can be done without blocking and returns
+.B RUSH_LINK_MORE
+(call again),
+.B RUSH_LINK_PROVEN
+(a server only: the client holds a key; open what it is to reach and give it to
+.BR rush_link_plain ),
+.B RUSH_LINK_DONE
+(both directions have ended) or
+.BR RUSH_LINK_FAILED .
+Between steps, poll what
+.B rush_link_wait
+names, for no longer than the milliseconds it returns:
+.B RUSH_LINK_IN
+to read,
+.B RUSH_LINK_OUT
+to write, and a descriptor of \-1 for none.
+.B rush_link_run
+does that until the result is not
+.BR RUSH_LINK_MORE .
+.PP
+Nothing in a link watches a key file: to withdraw a key from a running tunnel, free the link.
+.SH "RETURN VALUE"
+.B rush_link_client
+and
+.B rush_link_server
+return NULL when there is no memory or no random bytes.
+.SH EXAMPLE
+.nf
+rush_link *l = rush_link_client(wire, plain, id, secret);
+if (!l || rush_link_run(l) != RUSH_LINK_DONE)
+    fprintf(stderr, "%s\\n", l ? rush_link_error(l) : "no link");
+rush_link_free(l);
+close(wire);
+close(plain);
+.fi
+.SH "SEE ALSO"
+.BR rushlight (1),
+.BR rushlight.h (3),
+.BR rushlight\-protocol (7)
